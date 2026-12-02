@@ -1,4 +1,5 @@
 import React, { useState, useEffect, Suspense, lazy } from 'react';
+import { Analytics } from '@vercel/analytics/react';
 import { User, UserRole, PatientProfile } from './types';
 import { storage } from './services/storageService';
 import { supabase, isSupabaseConfigured } from './services/supabaseClient';
@@ -531,6 +532,7 @@ export function App() {
           </div>
         </div>
       )}
+      <Analytics />
     </div>
   );
 }
