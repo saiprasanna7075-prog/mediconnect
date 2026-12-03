@@ -53,7 +53,8 @@ import {
   Navigation,
   ExternalLink,
   QrCode,
-  Loader2
+  Loader2,
+  RefreshCw
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -97,8 +98,10 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
   const [accessState, setAccessState] = useState<{
     hasAccess: boolean;
     permission?: AccessPermission;
+    pendingPermission?: AccessPermission;
     isEmergency?: boolean;
   }>({ hasAccess: false });
+  const [requestStatusBanner, setRequestStatusBanner] = useState<string | null>(null);
 
   // Clinical data for selected patient
   const [patientRecords, setPatientRecords] = useState<MedicalRecord[]>([]);
@@ -179,6 +182,32 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
   }, [user.id]);
 
   useEffect(() => {
+    if (!doctor || !searchedPatient || accessState.hasAccess) return;
+    if (!accessState.pendingPermission) return;
+
+    const timer = window.setInterval(() => {
+      void (async () => {
+        const { patient: latestPat } = await storage.findPatientAcrossDevices(searchedPatient.medicalId);
+        if (!latestPat) return;
+        const authCheck = storage.checkDoctorAccess(doctor.id, latestPat.id);
+        if (authCheck.hasAccess) {
+          setSearchedPatient(latestPat);
+          setAccessState({
+            hasAccess: true,
+            permission: authCheck.permission,
+            pendingPermission: undefined,
+            isEmergency: authCheck.isEmergencyBreakGlass
+          });
+          setRequestStatusBanner('Patient approved your request! Full medical records unlocked.');
+          loadPatientData(latestPat.id);
+        }
+      })();
+    }, 6000);
+
+    return () => window.clearInterval(timer);
+  }, [doctor?.id, searchedPatient?.medicalId, accessState.hasAccess, accessState.pendingPermission]);
+
+  useEffect(() => {
     if (doctor) {
       setAffiliationHospitalId(doctor.primaryHospitalId);
       setAffiliationDepartment(doctor.department || '');
@@ -199,6 +228,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
     if (!idToSearch) return;
 
     setSearchError(null);
+    setRequestStatusBanner(null);
     setSearchedPatient(null);
     setAiSummary(null);
     setAllergyWarning(null);
@@ -222,6 +252,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
         setAccessState({
           hasAccess: authCheck.hasAccess,
           permission: authCheck.permission,
+          pendingPermission: authCheck.pendingPermission,
           isEmergency: authCheck.isEmergencyBreakGlass
         });
 
@@ -307,15 +338,24 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
   };
 
   // Request Access from Patient
-  const handleSendRequestAccess = () => {
+  const handleSendRequestAccess = async () => {
     if (!doctor || !searchedPatient) return;
-    storage.requestAccess({
+    const pendingPerm = storage.requestAccess({
       doctorId: doctor.id,
       patientId: searchedPatient.id,
       reason: requestAccessReason
     });
-    alert('Access request dispatched to patient. Record will unlock once approved by patient.');
+    const syncedToCloud = await storage.syncPatientToCloudAsync(searchedPatient.medicalId);
+    setAccessState(prev => ({
+      ...prev,
+      pendingPermission: pendingPerm
+    }));
     setShowRequestAccessModal(false);
+    setRequestStatusBanner(
+      syncedToCloud
+        ? `Access request sent to ${searchedPatient.fullName}'s MediConnect Patient Portal via Cloud Sync. Waiting for approval.`
+        : `Access request queued on this device for ${searchedPatient.medicalId}. Check the Patient Portal ("Share Records") on the same device, or connect Upstash Redis in Vercel Storage for instant mobile ↔ laptop delivery.`
+    );
   };
 
   const getAllergyWarningForMed = (name: string): string | null => {
@@ -878,20 +918,33 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
                       <div className="text-[11px] text-slate-400">
                         {accessState.hasAccess
                           ? 'Patient consent verified. Full cross-hospital medical history unlocked.'
-                          : 'Access Restricted: This patient is not assigned to you. You can only view records for assigned patients.'}
+                          : accessState.pendingPermission
+                          ? `Access Request Pending Approval from ${searchedPatient.fullName} (Requested for ${accessState.pendingPermission.hospitalName}).`
+                          : 'Access Restricted: This patient is not assigned to you. Request patient consent or use Break-Glass Emergency Access.'}
                       </div>
                     </div>
                   </div>
 
                   {/* Actions if UNAUTHORIZED */}
                   {!accessState.hasAccess && (
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        onClick={() => setShowRequestAccessModal(true)}
-                        className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold"
-                      >
-                        Request Patient Access
-                      </button>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {accessState.pendingPermission ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleSearchPatient(searchedPatient.medicalId)}
+                          className="px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/40 text-xs font-semibold flex items-center gap-1.5"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>Pending • Check Approval</span>
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => setShowRequestAccessModal(true)}
+                          className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold"
+                        >
+                          Request Patient Access
+                        </button>
+                      )}
                       <button
                         onClick={() => setShowEmergencyModal(true)}
                         className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-lg shadow-rose-600/30"
@@ -941,14 +994,53 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
                   )}
                 </div>
 
+                {requestStatusBanner && (
+                  <div className="p-3.5 rounded-2xl bg-cyan-500/15 border border-cyan-500/40 text-xs text-cyan-200 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-cyan-300 shrink-0" />
+                      <span>{requestStatusBanner}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setRequestStatusBanner(null)}
+                      className="text-[11px] text-cyan-300 hover:underline shrink-0"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                )}
+
                 {/* IF UNAUTHORIZED, SHOW SECURE SUMMARY CARD ONLY */}
                 {!accessState.hasAccess && (
                   <div className="p-8 rounded-3xl bg-slate-900 border border-slate-800 text-center space-y-4">
-                    <Lock className="w-12 h-12 text-amber-400 mx-auto" />
-                    <h3 className="text-base font-bold text-white">Record Protected by Patient Consent</h3>
-                    <p className="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
-                      To protect patient healthcare privacy, previous hospital diagnoses, prescriptions, and test results are confidential. You can request digital consent from the patient or initiate the emergency break-glass procedure for trauma cases.
-                    </p>
+                    {accessState.pendingPermission ? (
+                      <>
+                        <Clock className="w-12 h-12 text-amber-400 mx-auto animate-pulse" />
+                        <h3 className="text-base font-bold text-white">Access Request Dispatched — Awaiting Patient Consent</h3>
+                        <p className="text-xs text-slate-300 max-w-md mx-auto leading-relaxed">
+                          Your request from <span className="font-semibold text-white">{accessState.pendingPermission.hospitalName}</span> is pending approval in{' '}
+                          <span className="font-mono text-cyan-300">{searchedPatient.medicalId}</span>'s Patient Portal (<span className="font-semibold text-amber-300">Share Records</span> tab). Once the patient taps Approve, records unlock automatically.
+                        </p>
+                        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => void handleSearchPatient(searchedPatient.medicalId)}
+                            className="px-4 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 text-xs font-semibold flex items-center gap-1.5"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            <span>Check Approval Status Now</span>
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <Lock className="w-12 h-12 text-amber-400 mx-auto" />
+                        <h3 className="text-base font-bold text-white">Record Protected by Patient Consent</h3>
+                        <p className="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
+                          To protect patient healthcare privacy, previous hospital diagnoses, prescriptions, and test results are confidential. You can request digital consent from the patient or initiate the emergency break-glass procedure for trauma cases.
+                        </p>
+                      </>
+                    )}
                   </div>
                 )}
 
@@ -1624,7 +1716,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={handleSendRequestAccess}
+                  onClick={() => void handleSendRequestAccess()}
                   className="flex-1 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold"
                 >
                   Dispatch Request

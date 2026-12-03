@@ -14,6 +14,7 @@ import {
   Appointment
 } from '../../types';
 import { storage } from '../../services/storageService';
+import { checkCloudSyncStatus } from '../../services/cloudSyncService';
 import { generateMedicalReportPDF, generatePrescriptionPDF } from '../../services/pdfService';
 import { formatHospitalDestination, getGoogleMapsDirectionsUrl } from '../../services/hospitalSearchService';
 import { QRCodeModal } from '../common/QRCodeModal';
@@ -58,7 +59,8 @@ import {
   ExternalLink,
   Edit3,
   Save,
-  X
+  X,
+  RefreshCw
 } from 'lucide-react';
 import { 
   LineChart, 
@@ -107,6 +109,8 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({ user, onLogo
   const [preselectedUploadHospitalId, setPreselectedUploadHospitalId] = useState<string | undefined>(undefined);
   const [previewReport, setPreviewReport] = useState<LabReport | null>(null);
   const [doctorSearchQuery, setDoctorSearchQuery] = useState('');
+  const [isSyncingCloud, setIsSyncingCloud] = useState(false);
+  const [cloudSyncReady, setCloudSyncReady] = useState(false);
 
   // Patient Profile Editing
   const [isEditingProfile, setIsEditingProfile] = useState(false);
@@ -170,11 +174,61 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({ user, onLogo
     setDoctors(storage.getDoctors());
   };
 
+  const syncFromCloud = async (medicalIdOverride?: string) => {
+    const targetMedicalId = (medicalIdOverride || patient?.medicalId || '').trim().toUpperCase();
+    if (!targetMedicalId) return;
+    setIsSyncingCloud(true);
+    try {
+      await storage.findPatientAcrossDevices(targetMedicalId);
+      const ready = await checkCloudSyncStatus();
+      setCloudSyncReady(ready);
+      refreshData();
+    } finally {
+      setIsSyncingCloud(false);
+    }
+  };
+
   useEffect(() => {
     refreshData();
+    const initialPatient = storage.getPatientByUserId(user.id) || storage.getPatients()[0];
+    if (initialPatient?.medicalId) {
+      // Ensure newly registered profile is pushed and any doctor requests are pulled
+      void storage.syncPatientToCloudAsync(initialPatient.id).then(() => syncFromCloud(initialPatient.medicalId));
+    }
+
     const unsubscribe = storage.subscribe(refreshData);
-    return () => unsubscribe();
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState !== 'hidden') {
+        const currentPat = storage.getPatientByUserId(user.id) || storage.getPatients()[0];
+        if (currentPat?.medicalId) {
+          void syncFromCloud(currentPat.medicalId);
+        }
+      }
+    };
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    const pollInterval = window.setInterval(() => {
+      const currentPat = storage.getPatientByUserId(user.id) || storage.getPatients()[0];
+      if (currentPat?.medicalId) {
+        void storage.findPatientAcrossDevices(currentPat.medicalId);
+      }
+    }, 6000);
+
+    return () => {
+      unsubscribe();
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.clearInterval(pollInterval);
+    };
   }, [user.id]);
+
+  useEffect(() => {
+    if (activeTab === 'sharing' && patient?.medicalId) {
+      void syncFromCloud(patient.medicalId);
+    }
+  }, [activeTab, patient?.medicalId]);
 
   if (!patient) {
     return (
@@ -274,6 +328,8 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({ user, onLogo
     ? records
     : records.filter(r => r.hospitalId === hospitalFilter);
 
+  const pendingRequests = permissions.filter(p => p.permissionStatus === 'pending');
+
   const navItems = [
     { id: 'dashboard', label: 'Dashboard Overview', icon: <LayoutDashboard className="w-4 h-4" /> },
     { id: 'profile', label: 'My Profile & ID', icon: <UserIcon className="w-4 h-4" /> },
@@ -281,7 +337,13 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({ user, onLogo
     { id: 'prescriptions', label: 'Prescriptions', icon: <Pill className="w-4 h-4" />, count: prescriptions.length },
     { id: 'reports', label: 'Lab Reports', icon: <FlaskConical className="w-4 h-4" />, count: labs.length },
     { id: 'allergies', label: 'Allergies & Conditions', icon: <AlertTriangle className="w-4 h-4" />, count: allergies.length },
-    { id: 'sharing', label: 'Share Records', icon: <Share2 className="w-4 h-4" />, count: permissions.filter(p => p.permissionStatus === 'approved').length },
+    {
+      id: 'sharing',
+      label: 'Share Records',
+      icon: <Share2 className="w-4 h-4" />,
+      count: permissions.filter(p => p.permissionStatus === 'approved').length,
+      pendingBadge: pendingRequests.length > 0 ? `${pendingRequests.length} req` : undefined
+    },
     { id: 'doctors', label: 'Doctors & Hospitals', icon: <Stethoscope className="w-4 h-4" />, count: doctors.length },
     { id: 'appointments', label: 'Appointments', icon: <Calendar className="w-4 h-4" />, count: appointments.filter(a => a.status !== 'cancelled' && a.status !== 'completed').length },
     { id: 'hospitals', label: 'India Hospitals', icon: <Building2 className="w-4 h-4" />, count: hospitals.length },
@@ -339,12 +401,18 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({ user, onLogo
                 {item.icon}
                 <span>{item.label}</span>
               </div>
-              {item.count !== undefined && item.count > 0 && (
-                <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono font-bold ${
-                  activeTab === item.id ? 'bg-indigo-700 text-white' : 'bg-slate-800 text-slate-400'
-                }`}>
-                  {item.count}
+              {'pendingBadge' in item && item.pendingBadge ? (
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full font-mono font-bold bg-amber-500 text-slate-950 animate-pulse">
+                  {item.pendingBadge}
                 </span>
+              ) : (
+                item.count !== undefined && item.count > 0 && (
+                  <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono font-bold ${
+                    activeTab === item.id ? 'bg-indigo-700 text-white' : 'bg-slate-800 text-slate-400'
+                  }`}>
+                    {item.count}
+                  </span>
+                )
               )}
             </button>
           ))}
@@ -406,6 +474,42 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({ user, onLogo
                 </button>
               </div>
             </div>
+
+            {/* Pending Doctor Access Requests Alert Banner */}
+            {pendingRequests.length > 0 && (
+              <div className="p-4 rounded-2xl bg-amber-500/15 border border-amber-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <Clock className="w-5 h-5 text-amber-300 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="text-xs font-bold text-amber-200 uppercase tracking-wider">
+                      {pendingRequests.length} Pending Doctor Access Request{pendingRequests.length > 1 ? 's' : ''}
+                    </div>
+                    <p className="text-xs text-amber-100/90 mt-0.5">
+                      {pendingRequests
+                        .map(r => `${r.doctorName ? (r.doctorName.startsWith('Dr.') ? r.doctorName : `Dr. ${r.doctorName}`) : 'Doctor'} (${r.hospitalName})`)
+                        .join(', ')}{' '}
+                      requested consent to view your MediConnect records.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleApproveRequest(pendingRequests[0].id)}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors"
+                  >
+                    Approve (30d)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('sharing')}
+                    className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-200 border border-amber-500/30 text-xs font-semibold transition-colors"
+                  >
+                    Review All
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Critical Allergy Alert Banner */}
             {allergies.some(a => a.severity === 'High') && (
@@ -565,7 +669,7 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({ user, onLogo
                     >
                       <div>
                         <div className="text-xs font-bold text-white">
-                          {perm.doctorName ? `Dr. ${perm.doctorName}` : perm.hospitalName}
+                          {perm.doctorName ? (perm.doctorName.startsWith('Dr.') ? perm.doctorName : `Dr. ${perm.doctorName}`) : perm.hospitalName}
                         </div>
                         <div className="text-[11px] text-slate-400">
                           {perm.hospitalName} • Access: <span className="text-cyan-300">{perm.accessType}</span>
@@ -1411,39 +1515,84 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({ user, onLogo
         {/* SHARE RECORDS & PERMISSIONS TAB */}
         {activeTab === 'sharing' && (
           <div className="space-y-6">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-xl font-bold text-white">Patient Record Sharing & Consent</h2>
-                <p className="text-xs text-slate-400">Grant or revoke access permissions to participating hospitals and doctors</p>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-xl font-bold text-white">Patient Record Sharing & Consent</h2>
+                  {pendingRequests.length > 0 && (
+                    <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 text-xs font-bold">
+                      {pendingRequests.length} Pending
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-400">
+                  Review incoming doctor access requests from any hospital and grant or revoke consent
+                  {!cloudSyncReady && ' • Cross-device sync requests require Upstash Redis connected in Vercel Storage'}
+                </p>
               </div>
-              <button
-                onClick={() => setShowGrantModal(true)}
-                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-2"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Grant New Hospital Access</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void syncFromCloud()}
+                  disabled={isSyncingCloud}
+                  className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingCloud ? 'animate-spin' : ''}`} />
+                  <span>{isSyncingCloud ? 'Checking...' : 'Check New Requests'}</span>
+                </button>
+                <button
+                  onClick={() => setShowGrantModal(true)}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-2"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Grant New Hospital Access</span>
+                </button>
+              </div>
             </div>
 
+            {permissions.length === 0 ? (
+              <div className="p-8 rounded-3xl bg-slate-900 border border-slate-800 text-center space-y-2">
+                <ShieldCheck className="w-8 h-8 text-slate-500 mx-auto" />
+                <div className="text-sm font-semibold text-white">No doctor requests or active shares yet</div>
+                <p className="text-xs text-slate-400 max-w-md mx-auto">
+                  When any doctor searches your Medical ID or scans your QR code and clicks Request Access, their request will appear right here for you to approve or reject.
+                </p>
+              </div>
+            ) : (
             <div className="space-y-4">
-              {permissions.map(perm => {
+              {[...permissions]
+                .sort((a, b) => {
+                  const rank = (s: AccessPermission['permissionStatus']) =>
+                    s === 'pending' ? 0 : s === 'approved' ? 1 : 2;
+                  return rank(a.permissionStatus) - rank(b.permissionStatus);
+                })
+                .map(perm => {
                 const hosp = hospitals.find(h => h.id === perm.hospitalId);
                 const mapsUrl = getGoogleMapsDirectionsUrl(
                   hosp || { name: perm.hospitalName }
                 );
                 return (
-                <div key={perm.id} className="p-5 rounded-3xl bg-slate-900 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div
+                  key={perm.id}
+                  className={`p-5 rounded-3xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                    perm.permissionStatus === 'pending'
+                      ? 'bg-amber-950/20 border-amber-500/40'
+                      : 'bg-slate-900 border-slate-800'
+                  }`}
+                >
                   <div className="space-y-1">
-                    <div className="flex items-center gap-2 mb-1">
+                    <div className="flex items-center gap-2 mb-1 flex-wrap">
                       <span className="text-sm font-bold text-white">
-                        {perm.doctorName ? `Dr. ${perm.doctorName}` : perm.hospitalName}
+                        {perm.doctorName ? (perm.doctorName.startsWith('Dr.') ? perm.doctorName : `Dr. ${perm.doctorName}`) : perm.hospitalName}
                       </span>
                       <span className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
-                        perm.permissionStatus === 'approved' 
-                          ? 'bg-emerald-500/20 text-emerald-400' 
+                        perm.permissionStatus === 'approved'
+                          ? 'bg-emerald-500/20 text-emerald-400'
+                          : perm.permissionStatus === 'pending'
+                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
                           : 'bg-rose-500/20 text-rose-400'
                       }`}>
-                        {perm.permissionStatus.toUpperCase()}
+                        {perm.permissionStatus === 'pending' ? 'PENDING APPROVAL' : perm.permissionStatus.toUpperCase()}
                       </span>
                       {perm.accessType === 'emergency_break_glass' && (
                         <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-500 text-white font-bold animate-pulse">
@@ -1477,7 +1626,7 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({ user, onLogo
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     {perm.permissionStatus === 'pending' && (
                       <>
                         <button
@@ -1485,6 +1634,16 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({ user, onLogo
                           className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors"
                         >
                           Approve (30d)
+                        </button>
+                        <button
+                          onClick={() => {
+                            storage.approveAccessRequest(perm.id, undefined);
+                            confetti({ particleCount: 40, spread: 50 });
+                            refreshData();
+                          }}
+                          className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors"
+                        >
+                          Approve Always
                         </button>
                         <button
                           onClick={() => handleRejectRequest(perm.id)}
@@ -1507,6 +1666,7 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({ user, onLogo
                 );
               })}
             </div>
+            )}
           </div>
         )}
 

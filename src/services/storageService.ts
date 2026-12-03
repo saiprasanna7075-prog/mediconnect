@@ -606,9 +606,16 @@ class StorageService {
     return updatedPatient;
   }
 
-  public syncPatientToCloudById(patientId: string): void {
-    const patient = this.getPatients().find(p => p.id === patientId);
-    if (!patient) return;
+  public syncPatientToCloudById(patientIdOrMedicalId: string): void {
+    void this.syncPatientToCloudAsync(patientIdOrMedicalId);
+  }
+
+  public async syncPatientToCloudAsync(patientIdOrMedicalId: string): Promise<boolean> {
+    const cleanTarget = (patientIdOrMedicalId || '').trim().toUpperCase();
+    const patient = this.getPatients().find(
+      p => p.id === patientIdOrMedicalId || p.medicalId.toUpperCase() === cleanTarget
+    );
+    if (!patient) return false;
 
     const bundle: CloudPatientBundle = {
       patient,
@@ -622,7 +629,7 @@ class StorageService {
       updatedAt: new Date().toISOString()
     };
 
-    void pushPatientBundleToCloud(bundle);
+    return pushPatientBundleToCloud(bundle);
   }
 
   /**
@@ -698,15 +705,46 @@ class StorageService {
   public hydrateCloudPatientBundle(bundle: CloudPatientBundle): PatientProfile {
     const pat = this.importOrSyncExternalPatient(bundle.patient);
 
-    const mergeKey = <T extends { id: string }>(storageKey: string, defaultVal: T[], incoming?: T[]) => {
+    const mergeKey = <T extends { id: string }>(
+      storageKey: string,
+      defaultVal: T[],
+      incoming?: T[],
+      extraFields?: (item: T) => Partial<T>
+    ) => {
       if (!incoming || incoming.length === 0) return;
       const existing = this.getItem<T[]>(storageKey, defaultVal);
-      const existingIds = new Set(existing.map(item => item.id));
-      const remapped = incoming
-        .map(item => ({ ...item, patientId: pat.id }))
-        .filter(item => !existingIds.has(item.id));
-      if (remapped.length > 0) {
-        this.setItem(storageKey, [...remapped, ...existing]);
+      const existingMap = new Map<string, T>();
+      for (const item of existing) {
+        if (item?.id) existingMap.set(item.id, item);
+      }
+
+      let changed = false;
+      const mergedList = [...existing];
+
+      for (const rawItem of incoming) {
+        if (!rawItem?.id) continue;
+        const normalized = {
+          ...rawItem,
+          patientId: pat.id,
+          ...(extraFields ? extraFields(rawItem) : {})
+        } as T;
+
+        const prev = existingMap.get(rawItem.id);
+        if (!prev) {
+          mergedList.unshift(normalized);
+          existingMap.set(rawItem.id, normalized);
+          changed = true;
+        } else if (JSON.stringify(prev) !== JSON.stringify({ ...prev, ...normalized })) {
+          const idx = mergedList.findIndex(x => x.id === rawItem.id);
+          if (idx >= 0) {
+            mergedList[idx] = { ...prev, ...normalized };
+            changed = true;
+          }
+        }
+      }
+
+      if (changed) {
+        this.setItem(storageKey, mergedList);
       }
     };
 
@@ -715,8 +753,14 @@ class StorageService {
     mergeKey(STORAGE_KEYS.LABS, INITIAL_LABS, bundle.labs);
     mergeKey(STORAGE_KEYS.ALLERGIES, INITIAL_ALLERGIES, bundle.allergies);
     mergeKey(STORAGE_KEYS.CONDITIONS, INITIAL_CONDITIONS, bundle.conditions);
-    mergeKey(STORAGE_KEYS.PERMISSIONS, INITIAL_PERMISSIONS, bundle.permissions);
-    mergeKey(STORAGE_KEYS.APPOINTMENTS, INITIAL_APPOINTMENTS, bundle.appointments);
+    mergeKey(STORAGE_KEYS.PERMISSIONS, INITIAL_PERMISSIONS, bundle.permissions, () => ({
+      patientMedicalId: pat.medicalId,
+      patientName: pat.fullName
+    }));
+    mergeKey(STORAGE_KEYS.APPOINTMENTS, INITIAL_APPOINTMENTS, bundle.appointments, () => ({
+      patientMedicalId: pat.medicalId,
+      patientName: pat.fullName
+    }));
 
     return pat;
   }
@@ -1230,45 +1274,75 @@ class StorageService {
   }
 
   public getPermissionsByPatientId(patientId: string): AccessPermission[] {
-    return this.getPermissions().filter(p => p.patientId === patientId);
+    const patient = this.getPatients().find(p => p.id === patientId);
+    const medicalIdUpper = patient?.medicalId?.trim().toUpperCase();
+
+    return this.getPermissions()
+      .filter(
+        p =>
+          p.patientId === patientId ||
+          (medicalIdUpper && p.patientMedicalId?.trim().toUpperCase() === medicalIdUpper)
+      )
+      .sort((a, b) => new Date(b.grantedAt).getTime() - new Date(a.grantedAt).getTime());
+  }
+
+  private permissionMatchesDoctor(perm: AccessPermission, doc: DoctorProfile | undefined, doctorId: string): boolean {
+    if (perm.doctorId === doctorId) return true;
+    if (
+      doc &&
+      perm.doctorName &&
+      perm.hospitalId === doc.primaryHospitalId &&
+      perm.doctorName.trim().toLowerCase() === doc.fullName.trim().toLowerCase()
+    ) {
+      return true;
+    }
+    return Boolean(doc?.primaryHospitalId && perm.hospitalId === doc.primaryHospitalId && !perm.doctorId);
   }
 
   public checkDoctorAccess(doctorId: string, patientId: string): {
     hasAccess: boolean;
     permission?: AccessPermission;
+    pendingPermission?: AccessPermission;
     isEmergencyBreakGlass?: boolean;
   } {
-    const perms = this.getPermissions().filter(
-      p => p.patientId === patientId && p.permissionStatus === 'approved'
-    );
-
+    const allPatientPerms = this.getPermissionsByPatientId(patientId);
     const doc = this.getDoctors().find(d => d.id === doctorId);
 
-    // Direct doctor permission
-    const directPerm = perms.find(p => p.doctorId === doctorId);
-    if (directPerm) {
-      if (directPerm.expiresAt && new Date(directPerm.expiresAt) < new Date()) {
-        return { hasAccess: false };
-      }
-      return { 
-        hasAccess: true, 
-        permission: directPerm,
-        isEmergencyBreakGlass: directPerm.accessType === 'emergency_break_glass'
+    const isUnexpiredApproved = (p: AccessPermission) =>
+      p.permissionStatus === 'approved' && (!p.expiresAt || new Date(p.expiresAt) >= new Date());
+
+    // Prefer direct doctor approval over hospital-wide approval, then check hospital-wide
+    const directApproved = allPatientPerms.find(
+      p =>
+        isUnexpiredApproved(p) &&
+        (p.doctorId === doctorId ||
+          (doc &&
+            p.doctorName &&
+            p.hospitalId === doc.primaryHospitalId &&
+            p.doctorName.trim().toLowerCase() === doc.fullName.trim().toLowerCase()))
+    );
+    if (directApproved) {
+      return {
+        hasAccess: true,
+        permission: directApproved,
+        isEmergencyBreakGlass: directApproved.accessType === 'emergency_break_glass'
       };
     }
 
-    // Hospital-wide permission
     if (doc?.primaryHospitalId) {
-      const hospPerm = perms.find(p => p.hospitalId === doc.primaryHospitalId && !p.doctorId);
-      if (hospPerm) {
-        if (hospPerm.expiresAt && new Date(hospPerm.expiresAt) < new Date()) {
-          return { hasAccess: false };
-        }
-        return { hasAccess: true, permission: hospPerm };
+      const hospApproved = allPatientPerms.find(
+        p => isUnexpiredApproved(p) && p.hospitalId === doc.primaryHospitalId && !p.doctorId
+      );
+      if (hospApproved) {
+        return { hasAccess: true, permission: hospApproved };
       }
     }
 
-    return { hasAccess: false };
+    const pendingPerm = allPatientPerms.find(
+      p => p.permissionStatus === 'pending' && this.permissionMatchesDoctor(p, doc, doctorId)
+    );
+
+    return { hasAccess: false, pendingPermission: pendingPerm };
   }
 
   public getAssignedPatientsForDoctor(doctorId: string): Array<{
@@ -1322,7 +1396,7 @@ class StorageService {
         accessType: 'PATIENT_SELF',
         justification: `Patient approved access request from ${perm.doctorName || perm.hospitalName}`
       });
-      this.syncPatientToCloudById(perm.patientId);
+      this.syncPatientToCloudById(perm.patientMedicalId || perm.patientId);
     }
   }
 
@@ -1337,6 +1411,10 @@ class StorageService {
       return p;
     });
     this.setItem(STORAGE_KEYS.PERMISSIONS, permissions);
+    const perm = permissions.find(p => p.id === permissionId);
+    if (perm) {
+      this.syncPatientToCloudById(perm.patientMedicalId || perm.patientId);
+    }
   }
 
   public grantPermission(data: {
@@ -1419,7 +1497,7 @@ class StorageService {
         accessType: 'PATIENT_SELF',
         justification: `Access revoked by patient`
       });
-      this.syncPatientToCloudById(perm.patientId);
+      this.syncPatientToCloudById(perm.patientMedicalId || perm.patientId);
     }
   }
 
@@ -1431,24 +1509,54 @@ class StorageService {
     const doctor = this.getDoctors().find(d => d.id === data.doctorId);
     const patient = this.getPatients().find(p => p.id === data.patientId);
     const hospital = this.getHospitals().find(h => h.id === doctor?.primaryHospitalId);
+    const medicalId = (patient?.medicalId || '').trim().toUpperCase();
+
+    // Update existing pending request from this same doctor instead of duplicating
+    const currentPerms = this.getPermissions();
+    const existingPending = currentPerms.find(
+      p =>
+        p.permissionStatus === 'pending' &&
+        (p.patientId === data.patientId || (medicalId && p.patientMedicalId?.toUpperCase() === medicalId)) &&
+        p.doctorId === data.doctorId
+    );
+
+    if (existingPending) {
+      const updatedPending: AccessPermission = {
+        ...existingPending,
+        patientId: patient?.id || existingPending.patientId,
+        patientMedicalId: medicalId || existingPending.patientMedicalId,
+        patientName: patient?.fullName || existingPending.patientName,
+        doctorName: doctor?.fullName || existingPending.doctorName,
+        hospitalId: hospital?.id || doctor?.primaryHospitalId || existingPending.hospitalId,
+        hospitalName: hospital?.name || doctor?.primaryHospitalName || existingPending.hospitalName,
+        grantedAt: new Date().toISOString(),
+        requestReason: data.reason
+      };
+      this.setItem(
+        STORAGE_KEYS.PERMISSIONS,
+        currentPerms.map(p => (p.id === existingPending.id ? updatedPending : p))
+      );
+      this.syncPatientToCloudById(medicalId || data.patientId);
+      return updatedPending;
+    }
 
     const newPerm: AccessPermission = {
-      id: `perm-req-${Date.now()}`,
+      id: `perm-req-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       patientId: data.patientId,
-      patientMedicalId: patient?.medicalId || '',
+      patientMedicalId: medicalId,
       patientName: patient?.fullName || 'Patient',
       doctorId: data.doctorId,
       doctorName: doctor?.fullName,
-      hospitalId: hospital?.id || '',
-      hospitalName: hospital?.name || 'Hospital',
+      hospitalId: hospital?.id || doctor?.primaryHospitalId || '',
+      hospitalName: hospital?.name || doctor?.primaryHospitalName || 'Hospital',
       permissionStatus: 'pending',
       accessType: 'standard',
       grantedAt: new Date().toISOString(),
       requestReason: data.reason
     };
 
-    this.setItem(STORAGE_KEYS.PERMISSIONS, [newPerm, ...this.getPermissions()]);
-    this.syncPatientToCloudById(data.patientId);
+    this.setItem(STORAGE_KEYS.PERMISSIONS, [newPerm, ...currentPerms]);
+    this.syncPatientToCloudById(medicalId || data.patientId);
     return newPerm;
   }
 
