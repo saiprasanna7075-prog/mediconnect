@@ -158,15 +158,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const theme = getRoleTheme();
   const hasRealGoogleConfig = Boolean(isSupabaseConfigured || getConfiguredGoogleClientId());
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setLoading(true);
 
-    setTimeout(() => {
-      const res = storage.login(loginIdentifier, role);
-      setLoading(false);
-
+    try {
+      const res = await storage.loginAcrossDevices(loginIdentifier, role);
       if (res.success && res.user) {
         confetti({ particleCount: 50, spread: 70, origin: { y: 0.7 } });
         onSuccess(res.user);
@@ -174,7 +172,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       } else {
         setError(res.message || 'Login failed. Please check your credentials.');
       }
-    }, 400);
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleRegisterPatient = (e: React.FormEvent) => {

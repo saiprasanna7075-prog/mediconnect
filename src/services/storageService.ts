@@ -234,6 +234,24 @@ class StorageService {
     return { success: true, user };
   }
 
+  public async loginAcrossDevices(
+    emailOrId: string,
+    role?: UserRole
+  ): Promise<{ success: boolean; user?: User; message?: string }> {
+    const localRes = this.login(emailOrId, role);
+    if (localRes.success) return localRes;
+
+    const cleanId = emailOrId.trim().toUpperCase();
+    if ((!role || role === 'patient') && cleanId.startsWith('MC-')) {
+      const { patient } = await this.findPatientAcrossDevices(cleanId);
+      if (patient) {
+        return this.login(cleanId, role);
+      }
+    }
+
+    return localRes;
+  }
+
   public registerPatient(data: {
     fullName: string;
     email: string;
@@ -663,14 +681,17 @@ class StorageService {
     }
 
     const suffix = Date.now();
-    const userId = `u-ext-${cleanId}-${suffix}`;
+    const fallbackUserId = `u-ext-${cleanId}-${suffix}`;
     const fullName = (snapshot.fullName || `Patient ${cleanId}`).trim();
     const email = (snapshot.email || `${cleanId.toLowerCase()}@mediconnect.sync`).trim().toLowerCase();
 
     const users = this.getUsers();
-    if (!users.some(u => u.id === userId || u.email.toLowerCase() === email)) {
+    const existingUserByEmail = users.find(u => u.email.toLowerCase() === email && u.role === 'patient');
+    const resolvedUserId = existingUserByEmail ? existingUserByEmail.id : fallbackUserId;
+
+    if (!existingUserByEmail) {
       const newUser: User = {
-        id: userId,
+        id: resolvedUserId,
         email,
         fullName,
         phone: snapshot.phone || '',
@@ -682,7 +703,7 @@ class StorageService {
 
     const newPatient: PatientProfile = {
       id: `pat-ext-${cleanId}`,
-      userId,
+      userId: resolvedUserId,
       medicalId: cleanId,
       fullName,
       email,
