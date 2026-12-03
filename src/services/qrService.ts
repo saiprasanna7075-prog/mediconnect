@@ -4,10 +4,80 @@ import { PatientProfile } from '../types';
 
 export type PatientQrMode = 'identity' | 'url';
 
+export interface PortablePatientSnapshot {
+  medicalId: string;
+  fullName?: string;
+  email?: string;
+  phone?: string;
+  dateOfBirth?: string;
+  gender?: PatientProfile['gender'];
+  bloodGroup?: PatientProfile['bloodGroup'];
+  city?: string;
+  emergencyContactName?: string;
+  emergencyContactPhone?: string;
+  emergencyContactRelation?: string;
+  isOrganDonor?: boolean;
+}
+
+export function encodePortablePatientToken(patient: PatientProfile): string {
+  const compact = {
+    i: patient.medicalId,
+    n: patient.fullName,
+    e: patient.email,
+    p: patient.phone,
+    d: patient.dateOfBirth,
+    g: patient.gender,
+    b: patient.bloodGroup,
+    c: patient.city || '',
+    en: patient.emergencyContactName,
+    ep: patient.emergencyContactPhone,
+    er: patient.emergencyContactRelation,
+    o: patient.isOrganDonor ? 1 : 0
+  };
+  const json = JSON.stringify(compact);
+  const bytes = new TextEncoder().encode(json);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+export function decodePortablePatientToken(token: string): PortablePatientSnapshot | null {
+  try {
+    const clean = (token || '').trim().replace(/-/g, '+').replace(/_/g, '/');
+    if (!clean) return null;
+    const pad = clean + '==='.slice((clean.length + 3) % 4);
+    const bin = atob(pad);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    const parsed = JSON.parse(new TextDecoder().decode(bytes));
+    if (!parsed?.i) return null;
+    return {
+      medicalId: String(parsed.i).trim().toUpperCase(),
+      fullName: parsed.n,
+      email: parsed.e,
+      phone: parsed.p,
+      dateOfBirth: parsed.d,
+      gender: parsed.g,
+      bloodGroup: parsed.b,
+      city: parsed.c,
+      emergencyContactName: parsed.en,
+      emergencyContactPhone: parsed.ep,
+      emergencyContactRelation: parsed.er,
+      isOrganDonor: Boolean(parsed.o)
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Generates a scannable payload for a patient's QR card.
  * - 'identity': Human- and scanner-readable clinical identity string containing Medical ID & emergency info.
- * - 'url': Direct MediConnect lookup link containing ?medicalId=...
+ * - 'url': Direct cross-device MediConnect link embedding portable patient snapshot (?medicalId=...&p=...)
  */
 export function buildPatientQrPayload(
   patient: PatientProfile,
@@ -17,8 +87,9 @@ export function buildPatientQrPayload(
     const origin =
       typeof window !== 'undefined' && window.location?.origin
         ? window.location.origin
-        : 'http://localhost:5173';
-    return `${origin}/?medicalId=${encodeURIComponent(patient.medicalId)}`;
+        : 'http://localhost:5174';
+    const token = encodePortablePatientToken(patient);
+    return `${origin}/?medicalId=${encodeURIComponent(patient.medicalId)}&p=${encodeURIComponent(token)}`;
   }
 
   const emergency = patient.emergencyContactName
@@ -33,6 +104,54 @@ export function buildPatientQrPayload(
     `BLOOD:${patient.bloodGroup}`,
     `EMRG:${emergency}`
   ].join('|');
+}
+
+export function extractPatientSnapshotFromQrPayload(raw: string): PortablePatientSnapshot | null {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return null;
+
+  // 1. Check URL query string (?medicalId=...&p=...)
+  try {
+    if (/^https?:\/\//i.test(trimmed) || trimmed.includes('medicalId=')) {
+      const url = new URL(trimmed.startsWith('http') ? trimmed : `https://dummy.local/${trimmed.replace(/^\?/, '?')}`);
+      const pToken = url.searchParams.get('p');
+      if (pToken) {
+        const decoded = decodePortablePatientToken(pToken);
+        if (decoded?.medicalId) return decoded;
+      }
+      const idParam = url.searchParams.get('medicalId') || url.searchParams.get('id');
+      if (idParam && /MC-\d{4}-\d{4,6}/i.test(idParam)) {
+        return { medicalId: idParam.trim().toUpperCase() };
+      }
+    }
+  } catch {
+    // Fall through
+  }
+
+  // 2. Check structured MEDICONNECT|ID:...|NAME:...|DOB:...|BLOOD:...|EMRG:...
+  if (trimmed.toUpperCase().startsWith('MEDICONNECT|')) {
+    const parts = trimmed.split('|');
+    const getField = (prefix: string) => {
+      const hit = parts.find(p => p.toUpperCase().startsWith(prefix));
+      return hit ? hit.slice(prefix.length).trim() : '';
+    };
+    const id = getField('ID:').toUpperCase();
+    if (id && /^MC-\d{4}-\d{4,6}$/.test(id)) {
+      const emrgRaw = getField('EMRG:');
+      const emrgMatch = emrgRaw.match(/^(.*?)\s*\(([^)]+)\)\s*$/);
+      return {
+        medicalId: id,
+        fullName: getField('NAME:') || undefined,
+        dateOfBirth: getField('DOB:') || undefined,
+        bloodGroup: (getField('BLOOD:') as PatientProfile['bloodGroup']) || undefined,
+        emergencyContactName: emrgMatch ? emrgMatch[1].trim() : emrgRaw || undefined,
+        emergencyContactPhone: emrgMatch ? emrgMatch[2].trim() : undefined
+      };
+    }
+  }
+
+  const fallbackId = extractMedicalIdFromQrPayload(trimmed);
+  return fallbackId ? { medicalId: fallbackId } : null;
 }
 
 /**

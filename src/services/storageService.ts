@@ -15,6 +15,12 @@ import {
   Appointment,
   AppointmentStatus
 } from '../types';
+import {
+  CloudPatientBundle,
+  fetchPatientBundleFromCloud,
+  pushPatientBundleToCloud
+} from './cloudSyncService';
+import type { PortablePatientSnapshot } from './qrService';
 
 import { 
   INITIAL_USERS, 
@@ -282,6 +288,7 @@ class StorageService {
     if (autoLogin) {
       this.setCurrentUser(newUser);
     }
+    this.syncPatientToCloudById(newPatient.id);
 
     return { success: true, patient: newPatient, user: newUser };
   }
@@ -506,6 +513,9 @@ class StorageService {
     if (autoLogin) {
       this.setCurrentUser(newUser);
     }
+    if (createdPatient) {
+      this.syncPatientToCloudById(createdPatient.id);
+    }
 
     return {
       user: newUser,
@@ -590,9 +600,144 @@ class StorageService {
           phone: updatedPatient.phone
         });
       }
+      this.syncPatientToCloudById(updatedPatient.id);
     }
 
     return updatedPatient;
+  }
+
+  public syncPatientToCloudById(patientId: string): void {
+    const patient = this.getPatients().find(p => p.id === patientId);
+    if (!patient) return;
+
+    const bundle: CloudPatientBundle = {
+      patient,
+      records: this.getRecordsByPatientId(patient.id),
+      prescriptions: this.getPrescriptionsByPatientId(patient.id),
+      labs: this.getLabReportsByPatientId(patient.id),
+      allergies: this.getAllergiesByPatientId(patient.id),
+      conditions: this.getConditionsByPatientId(patient.id),
+      permissions: this.getPermissionsByPatientId(patient.id),
+      appointments: this.getAppointmentsByPatientId(patient.id),
+      updatedAt: new Date().toISOString()
+    };
+
+    void pushPatientBundleToCloud(bundle);
+  }
+
+  /**
+   * Imports or merges a Patient Profile carried via QR Code, Share Link (?medicalId=...&p=...),
+   * or Cloud Sync so another device (e.g. Doctor's Laptop) immediately recognizes a Patient
+   * registered on Mobile.
+   */
+  public importOrSyncExternalPatient(snapshot: PortablePatientSnapshot): PatientProfile {
+    const cleanId = snapshot.medicalId.trim().toUpperCase();
+    const existing = this.getPatientByMedicalId(cleanId);
+    if (existing) {
+      const updated: PatientProfile = {
+        ...existing,
+        fullName: snapshot.fullName || existing.fullName,
+        email: snapshot.email || existing.email,
+        phone: snapshot.phone || existing.phone,
+        dateOfBirth: snapshot.dateOfBirth || existing.dateOfBirth,
+        gender: snapshot.gender || existing.gender,
+        bloodGroup: snapshot.bloodGroup || existing.bloodGroup,
+        city: snapshot.city || existing.city,
+        emergencyContactName: snapshot.emergencyContactName || existing.emergencyContactName,
+        emergencyContactPhone: snapshot.emergencyContactPhone || existing.emergencyContactPhone,
+        emergencyContactRelation: snapshot.emergencyContactRelation || existing.emergencyContactRelation,
+        isOrganDonor: snapshot.isOrganDonor !== undefined ? snapshot.isOrganDonor : existing.isOrganDonor
+      };
+      this.setItem(
+        STORAGE_KEYS.PATIENTS,
+        this.getPatients().map(p => (p.id === existing.id ? updated : p))
+      );
+      return updated;
+    }
+
+    const suffix = Date.now();
+    const userId = `u-ext-${cleanId}-${suffix}`;
+    const fullName = (snapshot.fullName || `Patient ${cleanId}`).trim();
+    const email = (snapshot.email || `${cleanId.toLowerCase()}@mediconnect.sync`).trim().toLowerCase();
+
+    const users = this.getUsers();
+    if (!users.some(u => u.id === userId || u.email.toLowerCase() === email)) {
+      const newUser: User = {
+        id: userId,
+        email,
+        fullName,
+        phone: snapshot.phone || '',
+        role: 'patient',
+        createdAt: new Date().toISOString()
+      };
+      this.setItem(STORAGE_KEYS.USERS, [newUser, ...users]);
+    }
+
+    const newPatient: PatientProfile = {
+      id: `pat-ext-${cleanId}`,
+      userId,
+      medicalId: cleanId,
+      fullName,
+      email,
+      phone: snapshot.phone || 'Not listed',
+      dateOfBirth: snapshot.dateOfBirth || '1995-01-01',
+      gender: snapshot.gender || 'Other',
+      bloodGroup: snapshot.bloodGroup || 'O+',
+      city: snapshot.city || 'India',
+      emergencyContactName: snapshot.emergencyContactName || 'Emergency Contact',
+      emergencyContactPhone: snapshot.emergencyContactPhone || 'Not listed',
+      emergencyContactRelation: snapshot.emergencyContactRelation || 'Family',
+      isOrganDonor: Boolean(snapshot.isOrganDonor),
+      createdAt: new Date().toISOString()
+    };
+
+    this.setItem(STORAGE_KEYS.PATIENTS, [newPatient, ...this.getPatients()]);
+    return newPatient;
+  }
+
+  public hydrateCloudPatientBundle(bundle: CloudPatientBundle): PatientProfile {
+    const pat = this.importOrSyncExternalPatient(bundle.patient);
+
+    const mergeKey = <T extends { id: string }>(storageKey: string, defaultVal: T[], incoming?: T[]) => {
+      if (!incoming || incoming.length === 0) return;
+      const existing = this.getItem<T[]>(storageKey, defaultVal);
+      const existingIds = new Set(existing.map(item => item.id));
+      const remapped = incoming
+        .map(item => ({ ...item, patientId: pat.id }))
+        .filter(item => !existingIds.has(item.id));
+      if (remapped.length > 0) {
+        this.setItem(storageKey, [...remapped, ...existing]);
+      }
+    };
+
+    mergeKey(STORAGE_KEYS.RECORDS, INITIAL_RECORDS, bundle.records);
+    mergeKey(STORAGE_KEYS.PRESCRIPTIONS, INITIAL_PRESCRIPTIONS, bundle.prescriptions);
+    mergeKey(STORAGE_KEYS.LABS, INITIAL_LABS, bundle.labs);
+    mergeKey(STORAGE_KEYS.ALLERGIES, INITIAL_ALLERGIES, bundle.allergies);
+    mergeKey(STORAGE_KEYS.CONDITIONS, INITIAL_CONDITIONS, bundle.conditions);
+    mergeKey(STORAGE_KEYS.PERMISSIONS, INITIAL_PERMISSIONS, bundle.permissions);
+    mergeKey(STORAGE_KEYS.APPOINTMENTS, INITIAL_APPOINTMENTS, bundle.appointments);
+
+    return pat;
+  }
+
+  public async findPatientAcrossDevices(
+    medicalId: string
+  ): Promise<{ patient?: PatientProfile; source: 'local' | 'cloud' | 'not_found' }> {
+    const cleanId = medicalId.trim().toUpperCase();
+    const localPat = this.getPatientByMedicalId(cleanId);
+
+    const cloudBundle = await fetchPatientBundleFromCloud(cleanId);
+    if (cloudBundle?.patient?.medicalId) {
+      const hydrated = this.hydrateCloudPatientBundle(cloudBundle);
+      return { patient: hydrated, source: 'cloud' };
+    }
+
+    if (localPat) {
+      return { patient: localPat, source: 'local' };
+    }
+
+    return { source: 'not_found' };
   }
 
   // --- Doctors ---
@@ -852,6 +997,8 @@ class StorageService {
       justification: `Added new consultation record for ${data.diagnosis}`
     });
 
+    this.syncPatientToCloudById(data.patientId);
+
     return newRecord;
   }
 
@@ -917,6 +1064,8 @@ class StorageService {
       accessType: access.isEmergencyBreakGlass ? 'EMERGENCY_BREAK_GLASS' : 'AUTHORIZED_DOCTOR',
       justification: `Prescribed ${newRx.medicationName} (${newRx.dosage}) - ${newRx.frequency}`
     });
+
+    this.syncPatientToCloudById(data.patientId);
 
     return newRx;
   }
@@ -1013,6 +1162,8 @@ class StorageService {
       justification: `Uploaded file "${report.fileName || report.testName}" (${report.hospitalName || 'MediConnect'})`
     });
 
+    this.syncPatientToCloudById(report.patientId);
+
     return { success: true, report: newReport };
   }
 
@@ -1040,6 +1191,8 @@ class StorageService {
       justification: `Patient removed incorrect/unwanted document "${target.fileName || target.testName}"`
     });
 
+    this.syncPatientToCloudById(patientId);
+
     return true;
   }
 
@@ -1058,6 +1211,7 @@ class StorageService {
       id: `alg-${Date.now()}`
     };
     this.setItem(STORAGE_KEYS.ALLERGIES, [newAllergy, ...this.getAllergies()]);
+    this.syncPatientToCloudById(allergy.patientId);
     return newAllergy;
   }
 
@@ -1168,6 +1322,7 @@ class StorageService {
         accessType: 'PATIENT_SELF',
         justification: `Patient approved access request from ${perm.doctorName || perm.hospitalName}`
       });
+      this.syncPatientToCloudById(perm.patientId);
     }
   }
 
@@ -1231,6 +1386,8 @@ class StorageService {
       justification: `Patient granted record access to ${doctor?.fullName || hospital?.name}`
     });
 
+    this.syncPatientToCloudById(data.patientId);
+
     return newPerm;
   }
 
@@ -1262,6 +1419,7 @@ class StorageService {
         accessType: 'PATIENT_SELF',
         justification: `Access revoked by patient`
       });
+      this.syncPatientToCloudById(perm.patientId);
     }
   }
 
@@ -1290,6 +1448,7 @@ class StorageService {
     };
 
     this.setItem(STORAGE_KEYS.PERMISSIONS, [newPerm, ...this.getPermissions()]);
+    this.syncPatientToCloudById(data.patientId);
     return newPerm;
   }
 
@@ -1343,6 +1502,8 @@ class StorageService {
       accessType: 'EMERGENCY_BREAK_GLASS',
       justification: `[EMERGENCY OVERRIDE BY DR. ${doctor.fullName.toUpperCase()} (License: ${doctor.medicalLicenseNumber})]: ${data.justification}`
     });
+
+    this.syncPatientToCloudById(patient.id);
 
     return emergencyPerm;
   }
@@ -1434,6 +1595,8 @@ class StorageService {
       accessType: 'PATIENT_SELF',
       justification: `Booked ${data.visitType} visit with ${doctor.fullName} on ${data.appointmentDate} at ${data.timeSlot}`
     });
+
+    this.syncPatientToCloudById(patient.id);
 
     return newApt;
   }

@@ -119,12 +119,14 @@ Use the floating **Switch Demo Accounts** button in the bottom-right corner—or
 ## 📁 Project Structure
 
 ```text
+├── api/
+│   └── sync.ts                       # Vercel serverless API for cross-device patient ID & record sync
 ├── public/
 ├── src/
 │   ├── components/
 │   │   ├── auth/                     # AuthModal (Local Gmail, OAuth, Onboarding) & NewIdRevealView
 │   │   ├── common/                   # HospitalDirectoryView, SearchableHospitalSelect, RealQRCode, QRCodeModal, Document Modals
-│   │   ├── doctor/                   # DoctorDashboard (Assigned Patients, Search, QRScannerModal, Rx, Affiliation)
+│   │   ├── doctor/                   # DoctorDashboard (Assigned Patients, Cross-Device Search, QRScannerModal, Rx)
 │   │   ├── hospital/                 # HospitalAdminDashboard (Verification, Audits)
 │   │   ├── landing/                  # LandingPage with live 4,416+ India Hospital Grid
 │   │   └── patient/                  # PatientDashboard (Passport, Edit Profile, Dose Tracker, Appointments, Sharing)
@@ -132,25 +134,27 @@ Use the floating **Switch Demo Accounts** button in the bottom-right corner—or
 │   │   ├── panIndiaHospitals.json    # 4,336 parsed PAN-India hospitals
 │   │   ├── indiaHospitalsData.ts     # Combined 4,416 hospital catalog
 │   │   ├── hospitalSearchService.ts  # OpenStreetMap India live lookup & Google Maps route helpers
-│   │   ├── qrService.ts              # QR payload, PNG card exporter & jsQR image decoder
-│   │   ├── storageService.ts         # Reactive store, SHA-256 duplicate checks, isolation & appointments
+│   │   ├── cloudSyncService.ts       # /api/sync REST client for Mobile <-> Laptop patient synchronization
+│   │   ├── qrService.ts              # Portable QR payload/token encoder, PNG card exporter & jsQR decoder
+│   │   ├── storageService.ts         # Reactive store, cross-device lookup, SHA-256 duplicate checks & appointments
 │   │   ├── pdfService.ts             # Clinical record & Rx PDF exports
 │   │   ├── aiService.ts              # Patient history clinical summarizer
 │   │   └── ocrService.ts             # Diagnostic document text extraction helper
 │   ├── types/                        # TypeScript interfaces across roles & records
-│   └── App.tsx                       # Code-split lazy portal router & OAuth/QR deep-link handler
+│   └── App.tsx                       # Code-split lazy portal router & OAuth/QR/Sync-Link handler
 ├── supabase/                         # SQL schema & seed data for cloud Postgres deployment
-├── vercel.json                       # Vite build & SPA rewrite configuration
-└── .env.example                      # Safe template for optional OAuth / Supabase keys
+├── vercel.json                       # Vite build & SPA rewrite configuration (preserving /api/*)
+└── .env.example                      # Safe template for OAuth, Supabase & Upstash Redis keys
 ```
 
 ---
 
-## ☁️ Deploying to Vercel
+## ☁️ Deploying to Vercel (with Mobile ↔ Laptop Cross-Device Sync)
 
 1. Click the **Deploy with Vercel** button at the top of this README (or import `saiprasanna7075-prog/mediconnect` in the Vercel Dashboard).
-2. Vercel auto-detects **Vite** using [`vercel.json`](vercel.json) (`npm run build` → `dist`).
-3. *(Optional)* Add `VITE_GOOGLE_CLIENT_ID`, `VITE_SUPABASE_URL`, and `VITE_SUPABASE_ANON_KEY` in Vercel Project Settings → Environment Variables.
+2. Vercel auto-detects **Vite** using [`vercel.json`](vercel.json) (`npm run build` → `dist`) and deploys `/api/sync`.
+3. **Instant Zero-Setup Cross-Device Sync:** Even before connecting any database, mobile-created Patient IDs sync straight to any laptop browser by scanning the patient's **Emergency ID QR / Lookup Link QR** or opening their **Cross-Device Sync Link**.
+4. **Automatic Bare-ID Search Across Devices (Mobile ↔ Laptop):** In your Vercel Project Dashboard, go to **Storage → Create Database → Upstash Redis** and connect it to the project (this auto-injects `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`), or add Supabase env vars (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`), then redeploy. Doctors can then type any bare `MC-2026-XXXXX` ID created on another device and pull the full record immediately.
 
 ---
 

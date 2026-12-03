@@ -17,6 +17,8 @@ import { generateAIMedicalSummary, AISummaryResult } from '../../services/aiServ
 import { scanMedicalDocument, OCRScanResult } from '../../services/ocrService';
 import { generateMedicalReportPDF, generatePrescriptionPDF } from '../../services/pdfService';
 import { getGoogleMapsDirectionsUrl, formatHospitalDestination } from '../../services/hospitalSearchService';
+import { extractPatientSnapshotFromQrPayload } from '../../services/qrService';
+import { checkCloudSyncStatus } from '../../services/cloudSyncService';
 import { DocumentUploadModal } from '../common/DocumentUploadModal';
 import { DocumentPreviewModal } from '../common/DocumentPreviewModal';
 import { SearchableHospitalSelect } from '../common/SearchableHospitalSelect';
@@ -50,7 +52,8 @@ import {
   MapPin,
   Navigation,
   ExternalLink,
-  QrCode
+  QrCode,
+  Loader2
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -88,6 +91,8 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
   // Search State
   const [searchQuery, setSearchQuery] = useState('MC-2026-88412');
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [isSearchingPatient, setIsSearchingPatient] = useState(false);
+  const [cloudSyncReady, setCloudSyncReady] = useState<boolean>(false);
   const [searchedPatient, setSearchedPatient] = useState<PatientProfile | null>(null);
   const [accessState, setAccessState] = useState<{
     hasAccess: boolean;
@@ -168,6 +173,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
 
   useEffect(() => {
     refreshDoctor();
+    void checkCloudSyncStatus().then(setCloudSyncReady);
     const unsub = storage.subscribe(refreshDoctor);
     return () => unsub();
   }, [user.id]);
@@ -187,48 +193,58 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
     }
   }, [initialPatientMedicalId, doctor?.id]);
 
-  // Execute patient search
-  const handleSearchPatient = (targetId?: string) => {
+  // Execute patient search (local + cross-device cloud fallback)
+  const handleSearchPatient = async (targetId?: string) => {
     const idToSearch = (targetId || searchQuery).trim().toUpperCase();
+    if (!idToSearch) return;
+
     setSearchError(null);
     setSearchedPatient(null);
     setAiSummary(null);
     setAllergyWarning(null);
+    setIsSearchingPatient(true);
 
-    const pat = storage.getPatientByMedicalId(idToSearch);
-    if (!pat) {
-      setSearchError(`No patient found with Medical ID "${idToSearch}". Please verify the ID.`);
-      return;
-    }
-
-    setSearchedPatient(pat);
-
-    // Check authorization for current doctor
-    if (doctor) {
-      const authCheck = storage.checkDoctorAccess(doctor.id, pat.id);
-      setAccessState({
-        hasAccess: authCheck.hasAccess,
-        permission: authCheck.permission,
-        isEmergency: authCheck.isEmergencyBreakGlass
-      });
-
-      // If authorized, load full records and log audit
-      if (authCheck.hasAccess) {
-        loadPatientData(pat.id);
-        storage.addAuditLog({
-          patientId: pat.id,
-          patientName: pat.fullName,
-          patientMedicalId: pat.medicalId,
-          accessorUserId: doctor.userId,
-          accessorName: doctor.fullName,
-          accessorRole: 'doctor',
-          doctorName: doctor.fullName,
-          hospitalName: doctor.primaryHospitalName,
-          action: 'VIEW_FULL_HISTORY',
-          accessType: authCheck.isEmergencyBreakGlass ? 'EMERGENCY_BREAK_GLASS' : 'AUTHORIZED_DOCTOR',
-          justification: 'Doctor accessed authorized patient medical records via MediConnect network'
-        });
+    try {
+      const { patient: pat } = await storage.findPatientAcrossDevices(idToSearch);
+      if (!pat) {
+        setSearchError(
+          `No patient found with Medical ID "${idToSearch}" on this device or in Cloud Sync. ` +
+          `If created on another device (like mobile), scan their MediConnect QR code, open their Sync Link, or connect Upstash Redis in Vercel Storage for instant bare-ID lookup.`
+        );
+        return;
       }
+
+      setSearchedPatient(pat);
+
+      // Check authorization for current doctor
+      if (doctor) {
+        const authCheck = storage.checkDoctorAccess(doctor.id, pat.id);
+        setAccessState({
+          hasAccess: authCheck.hasAccess,
+          permission: authCheck.permission,
+          isEmergency: authCheck.isEmergencyBreakGlass
+        });
+
+        // If authorized, load full records and log audit
+        if (authCheck.hasAccess) {
+          loadPatientData(pat.id);
+          storage.addAuditLog({
+            patientId: pat.id,
+            patientName: pat.fullName,
+            patientMedicalId: pat.medicalId,
+            accessorUserId: doctor.userId,
+            accessorName: doctor.fullName,
+            accessorRole: 'doctor',
+            doctorName: doctor.fullName,
+            hospitalName: doctor.primaryHospitalName,
+            action: 'VIEW_FULL_HISTORY',
+            accessType: authCheck.isEmergencyBreakGlass ? 'EMERGENCY_BREAK_GLASS' : 'AUTHORIZED_DOCTOR',
+            justification: 'Doctor accessed authorized patient medical records via MediConnect network'
+          });
+        }
+      }
+    } finally {
+      setIsSearchingPatient(false);
     }
   };
 
@@ -754,17 +770,21 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
           <div className="space-y-6">
             {/* Search Input Bar */}
             <div className="p-6 rounded-3xl bg-slate-900 border border-cyan-500/30 shadow-2xl">
-              <div className="flex items-center justify-between mb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <div className="flex items-center gap-2 text-cyan-400 text-xs font-bold uppercase tracking-wider">
                   <Search className="w-4 h-4" />
                   <span>Cross-Hospital Patient Search</span>
                 </div>
-                <span className="text-[10px] text-slate-400">
-                  Search by Unique Patient Medical ID
+                <span className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
+                  cloudSyncReady
+                    ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                    : 'bg-slate-800 text-slate-300 border border-slate-700'
+                }`}>
+                  {cloudSyncReady ? 'Cloud Cross-Device Sync Active' : 'QR / Link Cross-Device Sync Ready'}
                 </span>
               </div>
 
-              <form onSubmit={e => { e.preventDefault(); handleSearchPatient(); }} className="flex flex-wrap sm:flex-nowrap gap-2 mb-3">
+              <form onSubmit={e => { e.preventDefault(); void handleSearchPatient(); }} className="flex flex-wrap sm:flex-nowrap gap-2 mb-3">
                 <div className="relative flex-1 min-w-[200px]">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
                   <input
@@ -778,10 +798,11 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
                 </div>
                 <button
                   type="submit"
-                  className="px-5 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-xs transition-colors shrink-0 flex items-center gap-1.5 shadow-lg shadow-cyan-600/25"
+                  disabled={isSearchingPatient}
+                  className="px-5 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-60 text-white font-semibold text-xs transition-colors shrink-0 flex items-center gap-1.5 shadow-lg shadow-cyan-600/25"
                 >
-                  <Search className="w-3.5 h-3.5" />
-                  <span>Search Patient</span>
+                  {isSearchingPatient ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+                  <span>{isSearchingPatient ? 'Searching...' : 'Search Patient'}</span>
                 </button>
                 <button
                   type="button"
@@ -2030,10 +2051,14 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
       <QRScannerModal
         isOpen={showQrScannerModal}
         onClose={() => setShowQrScannerModal(false)}
-        onScannedMedicalId={(medicalId) => {
+        onScannedMedicalId={(medicalId, rawPayload) => {
+          const snapshot = extractPatientSnapshotFromQrPayload(rawPayload);
+          if (snapshot) {
+            storage.importOrSyncExternalPatient(snapshot);
+          }
           setSearchQuery(medicalId);
           setActiveTab('search');
-          handleSearchPatient(medicalId);
+          void handleSearchPatient(medicalId);
         }}
       />
     </div>

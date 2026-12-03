@@ -6,7 +6,7 @@ import {
   generatePatientQrCardPng,
   PatientQrMode
 } from '../../services/qrService';
-import { X, ShieldCheck, Download, Copy, Check, QrCode, Link2 } from 'lucide-react';
+import { X, ShieldCheck, Download, Copy, Check, QrCode, Link2, Share2 } from 'lucide-react';
 
 interface QRCodeModalProps {
   patient: PatientProfile;
@@ -16,6 +16,7 @@ interface QRCodeModalProps {
 
 export const QRCodeModal: React.FC<QRCodeModalProps> = ({ patient, isOpen, onClose }) => {
   const [copied, setCopied] = useState(false);
+  const [copiedShareUrl, setCopiedShareUrl] = useState(false);
   const [qrMode, setQrMode] = useState<PatientQrMode>('identity');
   const [downloading, setDownloading] = useState(false);
 
@@ -24,12 +25,23 @@ export const QRCodeModal: React.FC<QRCodeModalProps> = ({ patient, isOpen, onClo
     [patient, qrMode]
   );
 
+  const portableShareUrl = useMemo(
+    () => buildPatientQrPayload(patient, 'url'),
+    [patient]
+  );
+
   if (!isOpen) return null;
 
   const handleCopy = () => {
     navigator.clipboard.writeText(patient.medicalId);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleCopyShareUrl = () => {
+    navigator.clipboard.writeText(portableShareUrl);
+    setCopiedShareUrl(true);
+    setTimeout(() => setCopiedShareUrl(false), 2500);
   };
 
   const handleDownloadPng = async () => {
@@ -124,9 +136,22 @@ export const QRCodeModal: React.FC<QRCodeModalProps> = ({ patient, isOpen, onClo
           </button>
         </div>
 
-        <div className="p-2 rounded-xl bg-slate-950/90 border border-slate-800 text-[10px] font-mono text-slate-400 break-all mb-4 text-left max-h-16 overflow-y-auto">
+        <div className="p-2 rounded-xl bg-slate-950/90 border border-slate-800 text-[10px] font-mono text-slate-400 break-all mb-3 text-left max-h-16 overflow-y-auto">
           {payload}
         </div>
+
+        <button
+          type="button"
+          onClick={handleCopyShareUrl}
+          className="w-full mb-3 py-2 px-3 rounded-xl bg-slate-800/90 hover:bg-slate-800 border border-indigo-500/30 text-[11px] font-semibold text-indigo-200 flex items-center justify-center gap-1.5 transition-colors"
+        >
+          {copiedShareUrl ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Share2 className="w-3.5 h-3.5 text-cyan-300" />}
+          <span>
+            {copiedShareUrl
+              ? 'Cross-Device Link Copied!'
+              : 'Copy Cross-Device Sync Link (Mobile → Laptop)'}
+          </span>
+        </button>
 
         <div className="flex gap-2">
           <button

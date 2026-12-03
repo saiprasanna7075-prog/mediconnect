@@ -3,6 +3,7 @@ import { User, UserRole, PatientProfile } from './types';
 import { storage } from './services/storageService';
 import { supabase, isSupabaseConfigured } from './services/supabaseClient';
 import { consumeGoogleRedirectCallback } from './services/googleAuthService';
+import { decodePortablePatientToken } from './services/qrService';
 import { Navbar } from './components/common/Navbar';
 import { Footer } from './components/common/Footer';
 import { DemoAccountSwitcher } from './components/common/DemoAccountSwitcher';
@@ -66,9 +67,24 @@ export function App() {
   const [oauthError, setOauthError] = useState<string | null>(null);
   const [scannedMedicalId, setScannedMedicalId] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
-    const param = new URLSearchParams(window.location.search).get('medicalId');
+    const params = new URLSearchParams(window.location.search);
+    const pToken = params.get('p');
+    if (pToken) {
+      const snapshot = decodePortablePatientToken(pToken);
+      if (snapshot?.medicalId) {
+        storage.importOrSyncExternalPatient(snapshot);
+        return snapshot.medicalId;
+      }
+    }
+    const param = params.get('medicalId');
     return param ? param.trim().toUpperCase() : null;
   });
+
+  useEffect(() => {
+    if (scannedMedicalId && !storage.getPatientByMedicalId(scannedMedicalId)) {
+      void storage.findPatientAcrossDevices(scannedMedicalId);
+    }
+  }, [scannedMedicalId]);
 
   useEffect(() => {
     const unsub = storage.subscribe(() => {
