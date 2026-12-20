@@ -6,6 +6,7 @@ import { consumeGoogleRedirectCallback } from './services/googleAuthService';
 import { decodePortablePatientToken } from './services/qrService';
 import { Navbar } from './components/common/Navbar';
 import { Footer } from './components/common/Footer';
+import { DemoSandboxBar } from './components/common/DemoSandboxBar';
 import { LandingPage } from './components/landing/LandingPage';
 import { AuthModal } from './components/auth/AuthModal';
 import { NewIdRevealView } from './components/auth/NewIdRevealView';
@@ -243,7 +244,10 @@ export function App() {
         {!currentUser && (
           <LandingPage
             onOpenAuth={handleOpenAuth}
-            onExploreDemo={() => handleOpenAuth('patient', 'login')}
+            onExploreDemo={() => {
+              const demoUser = storage.startDemoSandbox('patient');
+              setCurrentUser(demoUser);
+            }}
           />
         )}
 
@@ -280,6 +284,17 @@ export function App() {
 
       {/* Universal Footer */}
       {!currentUser && <Footer />}
+
+      {/* Sandbox Demo Role Switcher (Visible only during Interactive Sandbox Demo) */}
+      <DemoSandboxBar
+        currentUser={currentUser}
+        onSelectUser={u => {
+          if (u) {
+            storage.setCurrentUser(u);
+          }
+          setCurrentUser(u);
+        }}
+      />
 
       {/* Auth Modal with Database Persistence & Real Google OAuth */}
       <AuthModal

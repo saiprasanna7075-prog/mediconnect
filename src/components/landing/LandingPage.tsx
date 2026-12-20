@@ -139,7 +139,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth, onExploreD
               className="w-full sm:w-auto px-6 py-4 rounded-2xl bg-indigo-950/40 hover:bg-indigo-900/50 border border-indigo-500/30 text-indigo-300 font-semibold text-sm flex items-center justify-center gap-2 transition-all"
             >
               <Sparkles className="w-4 h-4 text-indigo-400" />
-              <span>Sign In with Existing Account</span>
+              <span>Try Interactive Demo</span>
             </button>
           </div>
 

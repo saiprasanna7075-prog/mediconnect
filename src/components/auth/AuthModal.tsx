@@ -1454,8 +1454,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               )
             )}
 
-            {/* Mode Toggle Footer */}
-            <div className="mt-6 pt-4 border-t border-slate-800 text-center">
+            {/* Mode Toggle & Sandbox Demo Footer */}
+            <div className="mt-6 pt-4 border-t border-slate-800 text-center space-y-2.5">
               {mode === 'login' ? (
                 <p className="text-xs text-slate-400">
                   Don't have a MediConnect account?{' '}
@@ -1479,6 +1479,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </button>
                 </p>
               )}
+
+              <div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const demoUser = storage.startDemoSandbox(role);
+                    onSuccess(demoUser);
+                    onClose();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-[11px] font-medium text-cyan-300 transition-colors"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Try Instant {role === 'doctor' ? 'Doctor' : role === 'hospital_admin' ? 'Admin' : 'Patient'} Sandbox Demo</span>
+                </button>
+              </div>
             </div>
           </>
         )}

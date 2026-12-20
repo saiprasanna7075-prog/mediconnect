@@ -55,6 +55,7 @@ const STORAGE_KEYS = {
   APPOINTMENTS: 'mediconnect_appointments',
   MED_ADHERENCE: 'mediconnect_med_adherence',
   LOCAL_PASSWORDS: 'mediconnect_local_passwords',
+  DEMO_MODE: 'mediconnect_demo_mode',
 };
 
 class StorageService {
@@ -852,7 +853,369 @@ class StorageService {
   }
 
   public logout(): void {
+    if (this.isDemoMode()) {
+      this.exitDemoSandbox();
+      return;
+    }
     this.setCurrentUser(null);
+  }
+
+  public isDemoMode(): boolean {
+    return localStorage.getItem(STORAGE_KEYS.DEMO_MODE) === 'true';
+  }
+
+  public startDemoSandbox(targetRole: UserRole = 'patient'): User {
+    const now = new Date().toISOString();
+    const today = now.split('T')[0];
+    const h1 = INITIAL_HOSPITALS[0];
+    const h2 = INITIAL_HOSPITALS[1] || INITIAL_HOSPITALS[0];
+
+    const demoUsers: User[] = [
+      {
+        id: 'demo-u-pat',
+        username: 'demo_patient',
+        email: 'demo.patient@mediconnect.local',
+        fullName: 'Aarav Mehta',
+        phone: '+91 98765 43210',
+        role: 'patient',
+        createdAt: now
+      },
+      {
+        id: 'demo-u-doc-1',
+        username: 'dr_verma_demo',
+        email: 'dr.verma@demo-metroheart.org',
+        fullName: 'Dr. Rajesh Verma',
+        phone: '+91 98111 22334',
+        role: 'doctor',
+        createdAt: now
+      },
+      {
+        id: 'demo-u-doc-2',
+        username: 'dr_rao_demo',
+        email: 'dr.rao@demo-apexhospital.org',
+        fullName: 'Dr. Sunita Rao',
+        phone: '+91 98222 33445',
+        role: 'doctor',
+        createdAt: now
+      },
+      {
+        id: 'demo-u-admin',
+        username: 'metro_admin_demo',
+        email: 'admin@demo-metroheart.org',
+        fullName: 'Metro Heart Operations',
+        phone: h1?.phone || '+91 11 4000 1000',
+        role: 'hospital_admin',
+        createdAt: now
+      }
+    ];
+
+    const demoPatient: PatientProfile = {
+      id: 'demo-pat-1',
+      userId: 'demo-u-pat',
+      medicalId: 'MC-2026-88412',
+      fullName: 'Aarav Mehta',
+      email: 'demo.patient@mediconnect.local',
+      phone: '+91 98765 43210',
+      dateOfBirth: '1988-06-14',
+      gender: 'Male',
+      bloodGroup: 'B+',
+      city: 'New Delhi',
+      address: 'C-24, Defence Colony, New Delhi',
+      emergencyContactName: 'Meera Mehta',
+      emergencyContactPhone: '+91 98765 43219',
+      emergencyContactRelation: 'Spouse',
+      isOrganDonor: true,
+      createdAt: now
+    };
+
+    const demoDoctors: DoctorProfile[] = [
+      {
+        id: 'demo-doc-1',
+        userId: 'demo-u-doc-1',
+        fullName: 'Dr. Rajesh Verma',
+        email: 'dr.verma@demo-metroheart.org',
+        phone: '+91 98111 22334',
+        medicalLicenseNumber: 'MCI-CARDIO-49210',
+        specialization: 'Interventional Cardiology',
+        primaryHospitalId: h1.id,
+        primaryHospitalName: h1.name,
+        qualification: 'MD, DM (Cardiology)',
+        yearsOfExperience: 14,
+        isVerified: true,
+        department: 'Cardiology',
+        createdAt: now
+      },
+      {
+        id: 'demo-doc-2',
+        userId: 'demo-u-doc-2',
+        fullName: 'Dr. Sunita Rao',
+        email: 'dr.rao@demo-apexhospital.org',
+        phone: '+91 98222 33445',
+        medicalLicenseNumber: 'MCI-ENDO-38105',
+        specialization: 'Endocrinology',
+        primaryHospitalId: h2.id,
+        primaryHospitalName: h2.name,
+        qualification: 'MD, DM (Endocrinology)',
+        yearsOfExperience: 11,
+        isVerified: true,
+        department: 'Endocrinology',
+        createdAt: now
+      }
+    ];
+
+    const demoRecords: MedicalRecord[] = [
+      {
+        id: 'demo-rec-1',
+        patientId: 'demo-pat-1',
+        doctorId: 'demo-doc-1',
+        doctorName: 'Dr. Rajesh Verma',
+        hospitalId: h1.id,
+        hospitalName: h1.name,
+        visitDate: '2026-10-12',
+        department: 'Cardiology',
+        visitType: 'OPD',
+        chiefComplaint: 'Routine blood pressure & lipid follow-up',
+        diagnosis: 'Essential Hypertension (Controlled)',
+        symptoms: 'Mild evening fatigue',
+        clinicalNotes: 'BP well controlled on Amlodipine 5mg daily. Maintain low-sodium diet and 30-min brisk walk.',
+        treatmentPlan: 'Continue Amlodipine 5mg OD + Atorvastatin 10mg HS. Repeat lipid panel in 90 days.',
+        vitals: { systolicBp: 124, diastolicBp: 80, heartRate: 72, temperatureC: 36.7, spo2Percent: 99 },
+        createdAt: now
+      },
+      {
+        id: 'demo-rec-2',
+        patientId: 'demo-pat-1',
+        doctorId: 'demo-doc-2',
+        doctorName: 'Dr. Sunita Rao',
+        hospitalId: h2.id,
+        hospitalName: h2.name,
+        visitDate: '2026-11-18',
+        department: 'Endocrinology',
+        visitType: 'Follow-up',
+        chiefComplaint: 'Quarterly HbA1c review',
+        diagnosis: 'Type 2 Diabetes Mellitus',
+        clinicalNotes: 'HbA1c improved from 7.4% to 6.6%. Good fasting glycemic control.',
+        treatmentPlan: 'Continue Metformin SR 500mg twice daily after meals.',
+        vitals: { systolicBp: 122, diastolicBp: 78, heartRate: 70, temperatureC: 36.6, spo2Percent: 99 },
+        createdAt: now
+      }
+    ];
+
+    const demoPrescriptions: Prescription[] = [
+      {
+        id: 'demo-rx-1',
+        recordId: 'demo-rec-1',
+        patientId: 'demo-pat-1',
+        doctorId: 'demo-doc-1',
+        doctorName: 'Dr. Rajesh Verma',
+        hospitalId: h1.id,
+        hospitalName: h1.name,
+        medicationName: 'Amlodipine',
+        dosage: '5mg',
+        frequency: 'Once daily (Morning)',
+        durationDays: 90,
+        instructions: 'Take after breakfast with water',
+        isActive: true,
+        prescribedDate: '2026-10-12'
+      },
+      {
+        id: 'demo-rx-2',
+        recordId: 'demo-rec-2',
+        patientId: 'demo-pat-1',
+        doctorId: 'demo-doc-2',
+        doctorName: 'Dr. Sunita Rao',
+        hospitalId: h2.id,
+        hospitalName: h2.name,
+        medicationName: 'Metformin SR',
+        dosage: '500mg',
+        frequency: 'Twice daily (Morning & Night)',
+        durationDays: 90,
+        instructions: 'Take immediately after meals',
+        isActive: true,
+        prescribedDate: '2026-11-18'
+      }
+    ];
+
+    const demoLabs: LabReport[] = [
+      {
+        id: 'demo-lab-1',
+        patientId: 'demo-pat-1',
+        hospitalId: h1.id,
+        hospitalName: h1.name,
+        testName: 'Comprehensive Lipid Panel',
+        category: 'Blood Test',
+        testDate: '2026-10-10',
+        resultSummary: 'Total Cholesterol: 178 mg/dL, LDL: 98 mg/dL, HDL: 49 mg/dL',
+        isAbnormal: false,
+        normalRange: 'LDL < 100 mg/dL',
+        uploadedBy: 'demo-doc-1',
+        uploadedByName: 'Dr. Rajesh Verma',
+        uploadedByRole: 'doctor'
+      },
+      {
+        id: 'demo-lab-2',
+        patientId: 'demo-pat-1',
+        hospitalId: h2.id,
+        hospitalName: h2.name,
+        testName: 'Glycated Hemoglobin (HbA1c)',
+        category: 'Blood Test',
+        testDate: '2026-11-16',
+        resultSummary: 'HbA1c: 6.6% (improved glycemic control)',
+        isAbnormal: false,
+        normalRange: '< 6.5% target',
+        uploadedBy: 'demo-doc-2',
+        uploadedByName: 'Dr. Sunita Rao',
+        uploadedByRole: 'doctor'
+      }
+    ];
+
+    const demoAllergies: Allergy[] = [
+      {
+        id: 'demo-alg-1',
+        patientId: 'demo-pat-1',
+        allergen: 'Penicillin Antibiotics',
+        allergyType: 'Drug',
+        severity: 'High',
+        reactionDescription: 'Acute urticaria & bronchospasm — strictly avoid Amoxicillin/Ampicillin',
+        diagnosedDate: '2022-05-10'
+      }
+    ];
+
+    const demoConditions: MedicalCondition[] = [
+      {
+        id: 'demo-cond-1',
+        patientId: 'demo-pat-1',
+        conditionName: 'Essential Hypertension',
+        diagnosedDate: '2024-03-10',
+        status: 'Managed',
+        severity: 'Chronic',
+        notes: 'Controlled on low-dose monotherapy'
+      }
+    ];
+
+    const demoPermissions: AccessPermission[] = [
+      {
+        id: 'demo-perm-1',
+        patientId: 'demo-pat-1',
+        patientMedicalId: 'MC-2026-88412',
+        patientName: 'Aarav Mehta',
+        doctorId: 'demo-doc-1',
+        doctorName: 'Dr. Rajesh Verma',
+        hospitalId: h1.id,
+        hospitalName: h1.name,
+        permissionStatus: 'approved',
+        accessType: 'permanent',
+        grantedAt: now,
+        requestReason: 'Primary Cardiology follow-up'
+      },
+      {
+        id: 'demo-perm-2',
+        patientId: 'demo-pat-1',
+        patientMedicalId: 'MC-2026-88412',
+        patientName: 'Aarav Mehta',
+        doctorId: 'demo-doc-2',
+        doctorName: 'Dr. Sunita Rao',
+        hospitalId: h2.id,
+        hospitalName: h2.name,
+        permissionStatus: 'pending',
+        accessType: 'standard',
+        grantedAt: now,
+        requestReason: 'Endocrinology cross-hospital consultation request (Demo)'
+      }
+    ];
+
+    const demoAppointments: Appointment[] = [
+      {
+        id: 'demo-apt-1',
+        patientId: 'demo-pat-1',
+        patientMedicalId: 'MC-2026-88412',
+        patientName: 'Aarav Mehta',
+        doctorId: 'demo-doc-1',
+        doctorName: 'Dr. Rajesh Verma',
+        doctorSpecialization: 'Interventional Cardiology',
+        hospitalId: h1.id,
+        hospitalName: h1.name,
+        hospitalCode: h1.hospitalCode,
+        department: 'Cardiology',
+        appointmentDate: today,
+        timeSlot: '11:00 AM',
+        visitType: 'Follow-up',
+        reason: 'Quarterly BP & ECG review',
+        status: 'scheduled',
+        createdAt: now
+      }
+    ];
+
+    const demoAudits: AuditLog[] = [
+      {
+        id: 'demo-aud-1',
+        patientId: 'demo-pat-1',
+        patientName: 'Aarav Mehta',
+        patientMedicalId: 'MC-2026-88412',
+        accessorUserId: 'demo-u-doc-1',
+        accessorName: 'Dr. Rajesh Verma',
+        accessorRole: 'doctor',
+        doctorName: 'Dr. Rajesh Verma',
+        hospitalName: h1.name,
+        action: 'VIEW_FULL_HISTORY',
+        accessType: 'AUTHORIZED_DOCTOR',
+        timestamp: now,
+        justification: 'Demo consultation review'
+      }
+    ];
+
+    localStorage.setItem(STORAGE_KEYS.DEMO_MODE, 'true');
+    this.setItem(STORAGE_KEYS.USERS, demoUsers);
+    this.setItem(STORAGE_KEYS.PATIENTS, [demoPatient]);
+    this.setItem(STORAGE_KEYS.DOCTORS, demoDoctors);
+    this.setItem(STORAGE_KEYS.RECORDS, demoRecords);
+    this.setItem(STORAGE_KEYS.PRESCRIPTIONS, demoPrescriptions);
+    this.setItem(STORAGE_KEYS.LABS, demoLabs);
+    this.setItem(STORAGE_KEYS.ALLERGIES, demoAllergies);
+    this.setItem(STORAGE_KEYS.CONDITIONS, demoConditions);
+    this.setItem(STORAGE_KEYS.PERMISSIONS, demoPermissions);
+    this.setItem(STORAGE_KEYS.APPOINTMENTS, demoAppointments);
+    this.setItem(STORAGE_KEYS.AUDIT_LOGS, demoAudits);
+
+    const activeUser =
+      demoUsers.find(u => u.role === targetRole) || demoUsers[0];
+    this.setCurrentUser(activeUser);
+    return activeUser;
+  }
+
+  public switchDemoSandboxRole(
+    roleKey: 'patient' | 'doctor_1' | 'doctor_2' | 'hospital_admin'
+  ): User | null {
+    if (!this.isDemoMode()) return null;
+    const idMap = {
+      patient: 'demo-u-pat',
+      doctor_1: 'demo-u-doc-1',
+      doctor_2: 'demo-u-doc-2',
+      hospital_admin: 'demo-u-admin'
+    };
+    const target = this.getUsers().find(u => u.id === idMap[roleKey]);
+    if (target) {
+      this.setCurrentUser(target);
+      return target;
+    }
+    return null;
+  }
+
+  public exitDemoSandbox(): void {
+    localStorage.removeItem(STORAGE_KEYS.DEMO_MODE);
+    localStorage.removeItem(STORAGE_KEYS.CURRENT_USER);
+    localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(INITIAL_USERS));
+    localStorage.setItem(STORAGE_KEYS.PATIENTS, JSON.stringify(INITIAL_PATIENTS));
+    localStorage.setItem(STORAGE_KEYS.DOCTORS, JSON.stringify(INITIAL_DOCTORS));
+    localStorage.setItem(STORAGE_KEYS.RECORDS, JSON.stringify(INITIAL_RECORDS));
+    localStorage.setItem(STORAGE_KEYS.PRESCRIPTIONS, JSON.stringify(INITIAL_PRESCRIPTIONS));
+    localStorage.setItem(STORAGE_KEYS.LABS, JSON.stringify(INITIAL_LABS));
+    localStorage.setItem(STORAGE_KEYS.ALLERGIES, JSON.stringify(INITIAL_ALLERGIES));
+    localStorage.setItem(STORAGE_KEYS.CONDITIONS, JSON.stringify(INITIAL_CONDITIONS));
+    localStorage.setItem(STORAGE_KEYS.PERMISSIONS, JSON.stringify(INITIAL_PERMISSIONS));
+    localStorage.setItem(STORAGE_KEYS.AUDIT_LOGS, JSON.stringify(INITIAL_AUDIT_LOGS));
+    localStorage.setItem(STORAGE_KEYS.APPOINTMENTS, JSON.stringify(INITIAL_APPOINTMENTS));
+    this.notify();
   }
 
   // --- Patients ---
@@ -935,7 +1298,11 @@ class StorageService {
   }
 
   public async syncPatientToCloudAsync(patientIdOrMedicalId: string): Promise<boolean> {
+    if (this.isDemoMode()) return false;
     const cleanTarget = (patientIdOrMedicalId || '').trim().toUpperCase();
+    if (cleanTarget === 'MC-2026-88412' && this.getPatients().some(p => p.id === 'demo-pat-1')) {
+      return false;
+    }
     const patient = this.getPatients().find(
       p => p.id === patientIdOrMedicalId || p.medicalId.toUpperCase() === cleanTarget
     );

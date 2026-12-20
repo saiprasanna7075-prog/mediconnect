@@ -1,62 +1,92 @@
 <div align="center">
 
-# 🩺 MediConnect 2.0
+<a href="https://mediconnect-roan-ten.vercel.app">
+  <img src="docs/banner.svg" alt="MediConnect 2.0 Banner" width="100%" />
+</a>
 
-**Unified Cross-Hospital Patient Medical Identity, PAN-India Directory (`4,416+` Hospitals), Real QR Health Cards & Clinical Interoperability Platform**
+<br />
 
+[![Live Site](https://img.shields.io/badge/Live_App-mediconnect--roan--ten.vercel.app-06B6D4?style=for-the-badge&logo=vercel&logoColor=white)](https://mediconnect-roan-ten.vercel.app)
 [![React 19](https://img.shields.io/badge/React-19.3-61DAFB?style=for-the-badge&logo=react&logoColor=000)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-7.0-3178C6?style=for-the-badge&logo=typescript&logoColor=fff)](https://www.typescriptlang.org/)
-[![Vite 8](https://img.shields.io/badge/Vite-8.4-646CFF?style=for-the-badge&logo=vite&logoColor=fff)](https://vite.dev/)
-[![Tailwind CSS v4](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=fff)](https://tailwindcss.com/)
-[![PAN-India Hospitals](https://img.shields.io/badge/India_Hospitals-4%2C416%2B_Verified-10B981?style=for-the-badge&logo=googlemaps&logoColor=fff)](#-overview)
-[![Vercel Ready](https://img.shields.io/badge/Vercel-Deploy_Ready-000000?style=for-the-badge&logo=vercel&logoColor=fff)](#-deploying-to-vercel)
+[![Neon Postgres](https://img.shields.io/badge/Neon-Postgres_DB-00E599?style=for-the-badge&logo=postgresql&logoColor=000)](https://neon.tech/)
+[![Tailwind CSS v4](https://img.shields.io/badge/Tailwind-CSS_v4-0EA5E9?style=for-the-badge&logo=tailwindcss&logoColor=fff)](https://tailwindcss.com/)
+[![PAN-India](https://img.shields.io/badge/India_Hospitals-4%2C416%2B-10B981?style=for-the-badge)](#-pan-india-hospital-directory)
 [![License: MIT](https://img.shields.io/badge/License-MIT-A855F7?style=for-the-badge)](LICENSE)
 
 <br />
 
-<a href="https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fsaiprasanna7075-prog%2Fmediconnect">
-  <img src="https://vercel.com/button" alt="Deploy with Vercel" />
-</a>
+[**🚀 Open Live App**](https://mediconnect-roan-ten.vercel.app) · [**🎮 Instant Sandbox Demo**](https://mediconnect-roan-ten.vercel.app) · [**☁️ Deploy Your Own**](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fsaiprasanna7075-prog%2Fmediconnect)
 
 </div>
 
 ---
 
-## ✨ Overview
+## 💡 What Is MediConnect 2.0?
 
-**MediConnect 2.0** unifies patient medical histories, prescriptions, lab documents, hospital affiliations, and emergency consent across participating hospitals in India under one patient-controlled **Digital Medical ID (`MC-YYYY-XXXXX`)** and **scannable QR Health Passport**.
+**MediConnect 2.0** replaces scattered paper hospital folders with **one patient-owned Digital Medical ID (`MC-YYYY-XXXXX`)** and **scannable QR Health Passport** synced in real time across phones, tablets, and hospital laptops via **Neon Postgres**.
 
-Instead of repeating paper files between clinics, patients hold cryptographic ownership over their health records—granting or revoking doctor/hospital access anytime, scanning or presenting real ISO-compliant QR cards, booking hospital visits with one-click Google Maps directions, and tracking daily prescribed medication doses.
+- **Zero pre-seeded fake users in production:** Starts as a clean slate backed by **Neon Postgres** (`scrypt` salted password hashing + cross-device `/api/sync`).
+- **Two ways to explore right away:**
+  1. **Real Account (Saved in Cloud DB):** Register with **Username + Email + Password** on your phone, get your `MC-2026-XXXXX` ID, and look it up instantly from any doctor's laptop.
+  2. **Try Interactive Demo (Sandbox):** Click **Try Interactive Demo** on the home page to preview pre-loaded Cardiology & Endocrinology visits, pending consent approvals, allergies, QR cards, and hospital switching—without touching the live database.
 
 ---
 
-## 🧭 System Architecture
+## 🔄 How Cross-Device Sync & Consent Works
 
 ```mermaid
 flowchart LR
-    P["👤 Patient Portal\nDigital ID + Real QR Card"] -->|"Consent & Assignment"| D["🩺 Doctor Portal\nAssigned Records & Rx"]
-    P -->|"Book Visit & Navigate"| M["🗺️ Google Maps Route\nHospital Destination"]
-    D -->|"Scan PNG / Camera QR\n(jsQR Decoder)"| P
-    D -->|"Verify / Prescribe Rx\n+ Upload Lab Files"| S["🔐 Storage & Audit Layer\n(LocalStorage / Supabase)"]
-    H["🏥 Hospital Admin Portal\nDoctor License Governance"] -->|"Approve / Manage Staff"| D
-    N["🇮🇳 4,416+ PAN-India Hospitals\n+ OpenStreetMap Live Search"] --> D
-    N --> P
+    U["📱 Patient on Phone\nRegisters Username + Email + Password"] -->|"POST /api/auth\n(scrypt hash + Neon DB)"| DB[("🐘 Neon Postgres\nmediconnect_accounts\nmediconnect_patient_sync")]
+    U -->|"Mints Unique ID & QR"| ID["🪪 MC-2026-XXXXX\n+ Printable QR Passport"]
+    D["🩺 Any Doctor on Laptop\nSearches Bare ID or Scans QR"] -->|"GET /api/sync?medicalId=..."| DB
+    D -->|"Clicks Request Patient Access"| REQ["⏳ Pending Request\nQueued to Cloud Sync"]
+    REQ -->|"Auto-polls every 6s"| U
+    U -->|"1-Tap Approve (30d / Always)"| OK["✅ Record Unlocked\nCross-Hospital Timeline + Rx + Labs"]
+    OK --> D
 ```
 
 ---
 
-## 🚀 Key Capabilities
+## ✨ Key Features at a Glance
 
-| Module | What It Does |
-| :--- | :--- |
-| 🆔 **Unified Patient Passport & Real QR** | Mints animated `MC-YYYY-XXXXX` IDs (`NewIdRevealView`), generates genuine ISO-18004 PNG QR cards (`qrcode`) with **Emergency ID QR** & **Lookup Link QR** (`?medicalId=`) modes, and exports printable `MediConnect-QR-<ID>.png` cards. |
-| 📷 **In-Browser Doctor QR Scanner** | Doctors click **Scan Patient QR** (`QRScannerModal`) to decode patient QR PNG/JPG cards, webcam streams, or pasted payloads using `jsQR`—immediately resolving and loading authorized records. |
-| 🇮🇳 **4,416+ PAN-India Hospital Directory** | Search across **4,416 verified hospitals** spanning **26 Indian States & UTs** (`MC-HOSP-1001`–`MC-HOSP-5416`, `PPN`/`NON PPN`/registration IDs), filter by state/type, export to **CSV**, or query OpenStreetMap Nominatim India live (`Search All India Live`). |
-| 👨‍⚕️ **Doctor–Hospital Affiliation & Maps Route** | Every doctor displays **Belongs to Hospital** (`MC-HOSP-XXXX`, address, city, state) with live hospital switching across India and clickable **Show Route on Google Maps** destination links (`https://www.google.com/maps/dir/?api=1&destination=...`). |
-| 🔒 **Zero-Trust Isolation & Doctor-Only `Rx`** | Doctors can only inspect patient identities and upload lab/diagnostic files for **patients assigned to them** (unless **Break-Glass Emergency Override** is invoked with mandatory justification & audit logging). Only assigned doctors can issue prescriptions (`Rx`), with automatic drug-allergy contraindication checks. |
-| 📄 **Smart Documents & Duplicate Protection** | Patients and doctors can upload PDFs/images with **SHA-256 content hashing** (`DocumentUploadModal`) to prevent uploading identical duplicate files, preview documents in-app, and allow patients to delete incorrect uploads. |
-| 🗓️ **Appointments & Daily Dose Tracker** | Patients can book OPD/follow-up visits directly from **Doctors & Hospitals**, manage schedules in **Appointments**, and track daily Morning/Afternoon/Night medication adherence in **Prescriptions**. |
-| ✏️ **First-Time Onboarding & Live Profile Edit** | New Patients and Doctors logging in for the first time are prompted to enter their real details & hospital affiliation before minting credentials, and patients can edit demographics/emergency info anytime with automatic QR payload sync. |
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>👤 Patient Portal</h3>
+      <ul>
+        <li><b>Real DB Accounts:</b> Register with Username, Email & Password stored securely in Neon Postgres; displays <code>@username</code> across the app.</li>
+        <li><b>Digital Medical ID & QR Card:</b> Auto-generated <code>MC-YYYY-XXXXX</code> ID with <b>Emergency ID QR</b>, <b>Cross-Device Sync Link</b>, and PNG download.</li>
+        <li><b>Consent Center (Share Records):</b> Live amber alerts (<code>1 req</code>) whenever any doctor from any hospital asks to view your files; approve (30d / permanent) or revoke in 1 click.</li>
+        <li><b>Clinical Timeline & Adherence:</b> Track vitals trends, Morning/Afternoon/Night medication doses, lab PDFs (with SHA-256 duplicate protection), and hospital appointments.</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🩺 Doctor & Hospital Portals</h3>
+      <ul>
+        <li><b>Cross-Device Bare-ID Search:</b> Type any <code>MC-YYYY-XXXXX</code> ID created on mobile—or scan a QR PNG/camera/text with <code>jsQR</code>—and fetch instantly from Neon Postgres.</li>
+        <li><b>Zero-Trust Privacy + Break-Glass:</b> Patient files remain locked until approved, unless emergency life-saving Break-Glass override is logged with medical justification.</li>
+        <li><b>Doctor Consultation & e-Rx:</b> Write clinical notes, add prescriptions (with live drug-allergy contraindication warnings), export PDFs, and run AI clinical summaries.</li>
+        <li><b>Hospital Governance:</b> Manage hospital affiliations, verify clinical staff credentials, and audit every access event.</li>
+      </ul>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 🇮🇳 PAN-India Hospital Directory
+
+MediConnect ships with **4,416+ verified hospitals across 26 Indian States & UTs** (`MC-HOSP-1001` – `MC-HOSP-5416`), searchable by hospital name, registration ID, city, or state—plus live OpenStreetMap Nominatim lookup (`Search All India Live`), CSV export, and 1-click **Route in Google Maps** directions.
+
+---
+
+## 🔌 Backend API & Database Schema
+
+| Endpoint | Methods | Purpose |
+| :--- | :---: | :--- |
+| [`api/auth.ts`](api/auth.ts) | `GET`, `POST` | Register & verify users (`username`, `email`, `scrypt` salted password hash, `role`), mint `MC-YYYY-XXXXX` IDs, and fetch registered doctors from `mediconnect_accounts`. |
+| [`api/sync.ts`](api/sync.ts) | `GET`, `POST` | Cross-device bundle sync (`mediconnect_patient_sync`) for patients, consultations, labs, prescriptions, allergies, appointments, and conflict-safe consent updates. Supports **Neon Postgres** (primary) & **Upstash Redis** (fallback). |
 
 ---
 
@@ -64,15 +94,14 @@ flowchart LR
 
 | Layer | Technologies |
 | :--- | :--- |
-| **Frontend** | React `19.3`, TypeScript `~7.0`, Vite `8.4`, Tailwind CSS `v4` |
-| **UI & Charts** | `lucide-react`, `recharts`, `canvas-confetti` |
-| **QR & Documents** | `qrcode` (PNG card generator), `jsqr` (client-side QR decoder), `jspdf` (Clinical Summary & `Rx` PDF exports) |
-| **Registry & Maps** | PAN-India Hospitals JSON (`4,416` records), OpenStreetMap Nominatim API (`countrycodes=in`), Google Maps Directions URL API |
-| **Persistence / Auth** | Reactive LocalStorage engine (`storageService.ts`), Local Gmail Sign-In + Google OAuth 2.0 support, optional Supabase schema (`supabase/schema.sql`) |
+| **Frontend** | React `19.3` · TypeScript `~7.0` · Vite `8.4` · Tailwind CSS `v4` |
+| **Database & API** | Neon Serverless Postgres (`@neondatabase/serverless`) · Vercel Functions (`/api/auth`, `/api/sync`) |
+| **QR & Documents** | `qrcode` (PNG passport export) · `jsqr` (in-browser QR scanner) · `jspdf` (Clinical Summary & Rx PDF) |
+| **Charts & Maps** | `recharts` · `lucide-react` · OpenStreetMap Nominatim API · Google Maps Directions API |
 
 ---
 
-## ⚡ Quick Start
+## ⚡ Run Locally
 
 ```bash
 # 1. Clone the repository
@@ -82,82 +111,65 @@ cd mediconnect
 # 2. Install dependencies
 npm install
 
-# 3. (Optional) Configure environment variables for Live Google OAuth / Supabase
-cp .env.example .env
+# 3. Copy env template (optional for Neon Postgres / Google OAuth)
+cp .env.example .env.local
 
-# 4. Run development server
+# 4. Start the Vite dev server
 npm run dev
 ```
 
-Build and type-check production assets:
+Type-check & build production bundle:
 
 ```bash
 npx tsc --noEmit
 npm run build
 ```
 
----
-
-## 🎮 Demo Accounts (1-Click Switcher)
-
-Use the floating **Switch Demo Accounts** button in the bottom-right corner—or sign in manually with:
-
-<details>
-<summary><strong>View Pre-Seeded Demo Identities</strong></summary>
-
-| Role | Name | Identifier / Email | Highlights |
-| :--- | :--- | :--- | :--- |
-| **Patient** | Arjun Patel | `arjun.patel@example.com` (`MC-2026-88412`) | Cross-hospital heart & diabetes history, Penicillin/Sulfa alerts, QR Passport |
-| **Doctor** | Dr. Rajesh Verma | `dr.verma@metroheart.org` (`MCI-CARDIO-49210`) | Interventional Cardiology • Metro Heart (`MC-HOSP-1001`) |
-| **Doctor** | Dr. Sunita Rao | `dr.rao@apexhospital.org` | Endocrinology • Apex Institute (`MC-HOSP-1002`) |
-| **Hospital Admin** | Metro Heart Admin | `admin@metroheart.org` | Doctor license approvals & compliance audit logs |
-
-</details>
+> **Tip:** To run both frontend **and** Vercel serverless `/api/*` functions locally with your `.env.local` Neon `DATABASE_URL`, run `npx vercel dev`.
 
 ---
 
 ## 📁 Project Structure
 
 ```text
+mediconnect/
 ├── api/
-│   └── sync.ts                       # Vercel serverless API for cross-device patient ID & record sync
-├── public/
+│   ├── auth.ts                       # Neon Postgres user auth (register, login, scrypt password verification)
+│   └── sync.ts                       # Cross-device patient & permission bundle sync API
+├── docs/
+│   └── banner.svg                    # Repository hero banner
 ├── src/
 │   ├── components/
-│   │   ├── auth/                     # AuthModal (Local Gmail, OAuth, Onboarding) & NewIdRevealView
-│   │   ├── common/                   # HospitalDirectoryView, SearchableHospitalSelect, RealQRCode, QRCodeModal, Document Modals
-│   │   ├── doctor/                   # DoctorDashboard (Assigned Patients, Cross-Device Search, QRScannerModal, Rx)
-│   │   ├── hospital/                 # HospitalAdminDashboard (Verification, Audits)
-│   │   ├── landing/                  # LandingPage with live 4,416+ India Hospital Grid
-│   │   └── patient/                  # PatientDashboard (Passport, Edit Profile, Dose Tracker, Appointments, Sharing)
+│   │   ├── auth/                     # AuthModal (Username/Email/Password + Google) & NewIdRevealView
+│   │   ├── common/                   # Navbar, Footer, DemoSandboxBar, HospitalDirectoryView, QRCodeModal, Modals
+│   │   ├── doctor/                   # DoctorDashboard (Cross-Device Search, QRScannerModal, Rx, AI Summary)
+│   │   ├── hospital/                 # HospitalAdminDashboard (Staff Verification & Audit Logs)
+│   │   ├── landing/                  # LandingPage (Hero, Live ID Check, Sandbox Demo CTA, 4,416 Hospital Grid)
+│   │   └── patient/                  # PatientDashboard (Consent Center, Vitals, Prescriptions, Dose Tracker, Labs)
 │   ├── services/
-│   │   ├── panIndiaHospitals.json    # 4,336 parsed PAN-India hospitals
-│   │   ├── indiaHospitalsData.ts     # Combined 4,416 hospital catalog
-│   │   ├── hospitalSearchService.ts  # OpenStreetMap India live lookup & Google Maps route helpers
-│   │   ├── cloudSyncService.ts       # /api/sync REST client for Mobile <-> Laptop patient synchronization
-│   │   ├── qrService.ts              # Portable QR payload/token encoder, PNG card exporter & jsQR decoder
-│   │   ├── storageService.ts         # Reactive store, cross-device lookup, SHA-256 duplicate checks & appointments
-│   │   ├── pdfService.ts             # Clinical record & Rx PDF exports
-│   │   ├── aiService.ts              # Patient history clinical summarizer
-│   │   └── ocrService.ts             # Diagnostic document text extraction helper
-│   ├── types/                        # TypeScript interfaces across roles & records
-│   └── App.tsx                       # Code-split lazy portal router & OAuth/QR/Sync-Link handler
-├── supabase/                         # SQL schema & seed data for cloud Postgres deployment
-├── vercel.json                       # Vite build & SPA rewrite configuration (preserving /api/*)
-└── .env.example                      # Safe template for OAuth, Supabase & Upstash Redis keys
+│   │   ├── indiaHospitalsData.ts     # 4,416+ PAN-India hospital registry
+│   │   ├── cloudSyncService.ts       # /api/sync REST client
+│   │   ├── qrService.ts              # QR payload, PNG card exporter & jsQR decoder
+│   │   ├── storageService.ts         # Reactive store, Neon /api/auth + /api/sync client & Sandbox Demo manager
+│   │   ├── pdfService.ts             # Clinical record & prescription PDF generator
+│   │   ├── aiService.ts              # Grounded patient history clinical summarizer
+│   │   └── ocrService.ts             # Diagnostic paper scan text extractor
+│   └── App.tsx                       # Lazy-loaded multi-portal router
+├── supabase/                         # Optional SQL schema for Supabase deployments
+├── vercel.json                       # Vite SPA + /api/* serverless rewrite config
+└── .env.example                      # Safe template for DATABASE_URL, OAuth & Upstash Redis keys
 ```
 
 ---
 
-## ☁️ Deploying to Vercel (with Mobile ↔ Laptop Cross-Device Sync)
+## ☁️ Deploying to Vercel
 
-1. Click the **Deploy with Vercel** button at the top of this README (or import `saiprasanna7075-prog/mediconnect` in the Vercel Dashboard).
-2. Vercel auto-detects **Vite** using [`vercel.json`](vercel.json) (`npm run build` → `dist`) and deploys `/api/sync`.
-3. **Instant Zero-Setup Cross-Device Sync:** Even before connecting any database, mobile-created Patient IDs sync straight to any laptop browser by scanning the patient's **Emergency ID QR / Lookup Link QR** or opening their **Cross-Device Sync Link**.
-4. **Automatic Bare-ID Search Across Devices (Mobile ↔ Laptop):** In your Vercel Project Dashboard, go to **Storage → Create Database → Upstash Redis** and connect it to the project (this auto-injects `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`), or add Supabase env vars (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`), then redeploy. Doctors can then type any bare `MC-2026-XXXXX` ID created on another device and pull the full record immediately.
+1. Click **[Deploy with Vercel](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fsaiprasanna7075-prog%2Fmediconnect)** or import `saiprasanna7075-prog/mediconnect`.
+2. In your Vercel project dashboard, go to **Storage → Create Database → Neon Postgres** and connect it to the project (auto-injects `DATABASE_URL`).
+3. Redeploy — `mediconnect_accounts` and `mediconnect_patient_sync` tables auto-initialize on the first request.
 
 ---
 
 <div align="center">
-  <sub>Built with React 19, TypeScript & Tailwind CSS • Licensed under <a href="LICENSE">MIT</a></sub>
+  <sub>Built with React 19, TypeScript, Tailwind CSS & Neon Postgres • Licensed under <a href="LICENSE">MIT</a></sub>
 </div>
