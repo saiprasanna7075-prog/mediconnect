@@ -90,7 +90,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
   const [standaloneRxWarning, setStandaloneRxWarning] = useState<string | null>(null);
   
   // Search State
-  const [searchQuery, setSearchQuery] = useState('MC-2026-88412');
+  const [searchQuery, setSearchQuery] = useState('');
   const [searchError, setSearchError] = useState<string | null>(null);
   const [isSearchingPatient, setIsSearchingPatient] = useState(false);
   const [cloudSyncReady, setCloudSyncReady] = useState<boolean>(false);
@@ -165,9 +165,9 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
   const refreshDoctor = () => {
     let doc = storage.getDoctorByUserId(user.id);
     if (!doc) {
-      doc = storage.getDoctors()[0];
+      doc = storage.getDoctors().find(d => d.email.toLowerCase() === user.email.toLowerCase());
     }
-    setDoctor(doc);
+    setDoctor(doc || null);
     if (doc) {
       setAssignedPatients(storage.getAssignedPatientsForDoctor(doc.id));
       setDoctorAppointments(storage.getAppointmentsByDoctorId(doc.id));
@@ -525,8 +525,12 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
               <Stethoscope className="w-5 h-5 text-slate-950" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-sm font-bold text-white truncate">{doctor.fullName}</h2>
-              <p className="text-[11px] text-cyan-300 truncate">{doctor.specialization}</p>
+              <h2 className="text-sm font-bold text-white truncate">
+                {user.username ? `@${user.username}` : doctor.fullName}
+              </h2>
+              <p className="text-[11px] text-cyan-300 truncate">
+                {doctor.fullName} • {doctor.specialization}
+              </p>
             </div>
           </div>
 

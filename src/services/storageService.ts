@@ -38,6 +38,7 @@ import {
 } from './mockData';
 
 const STORAGE_KEYS = {
+  SCHEMA_VERSION: 'mediconnect_clean_v2',
   CURRENT_USER: 'mediconnect_current_user',
   USERS: 'mediconnect_users',
   HOSPITALS: 'mediconnect_hospitals',
@@ -53,6 +54,7 @@ const STORAGE_KEYS = {
   AUDIT_LOGS: 'mediconnect_audit_logs',
   APPOINTMENTS: 'mediconnect_appointments',
   MED_ADHERENCE: 'mediconnect_med_adherence',
+  LOCAL_PASSWORDS: 'mediconnect_local_passwords',
 };
 
 class StorageService {
@@ -104,9 +106,22 @@ class StorageService {
 
   private initializeDefaults() {
     this.migrateLegacyCustomHospitals();
+
+    // Remove legacy pre-seeded demo data on browsers from older versions
+    if (localStorage.getItem(STORAGE_KEYS.SCHEMA_VERSION) !== '1') {
+      const preservedCustomHospitals = localStorage.getItem(STORAGE_KEYS.CUSTOM_HOSPITALS);
+      Object.values(STORAGE_KEYS).forEach(k => localStorage.removeItem(k));
+      localStorage.setItem(STORAGE_KEYS.SCHEMA_VERSION, '1');
+      if (preservedCustomHospitals) {
+        localStorage.setItem(STORAGE_KEYS.CUSTOM_HOSPITALS, preservedCustomHospitals);
+      }
+    }
+
     if (!localStorage.getItem(STORAGE_KEYS.USERS)) {
       this.setItem(STORAGE_KEYS.USERS, INITIAL_USERS);
-      this.setItem(STORAGE_KEYS.CUSTOM_HOSPITALS, []);
+      if (!localStorage.getItem(STORAGE_KEYS.CUSTOM_HOSPITALS)) {
+        this.setItem(STORAGE_KEYS.CUSTOM_HOSPITALS, []);
+      }
       this.setItem(STORAGE_KEYS.PATIENTS, INITIAL_PATIENTS);
       this.setItem(STORAGE_KEYS.DOCTORS, INITIAL_DOCTORS);
       this.setItem(STORAGE_KEYS.RECORDS, INITIAL_RECORDS);
@@ -117,13 +132,6 @@ class StorageService {
       this.setItem(STORAGE_KEYS.PERMISSIONS, INITIAL_PERMISSIONS);
       this.setItem(STORAGE_KEYS.AUDIT_LOGS, INITIAL_AUDIT_LOGS);
       this.setItem(STORAGE_KEYS.APPOINTMENTS, INITIAL_APPOINTMENTS);
-    } else {
-      // Ensure newly added doctors/users are available in existing sessions
-      this.mergeMissingById(STORAGE_KEYS.USERS, INITIAL_USERS);
-      this.mergeMissingById(STORAGE_KEYS.DOCTORS, INITIAL_DOCTORS);
-      if (!localStorage.getItem(STORAGE_KEYS.APPOINTMENTS)) {
-        this.setItem(STORAGE_KEYS.APPOINTMENTS, INITIAL_APPOINTMENTS);
-      }
     }
   }
 
@@ -190,10 +198,12 @@ class StorageService {
     const users = this.getUsers();
     const query = emailOrId.trim().toLowerCase();
 
-    // Check direct email match
-    let user = users.find(u => u.email.toLowerCase() === query);
+    // Check direct email or username match
+    let user = users.find(
+      u => u.email.toLowerCase() === query || (u.username && u.username.toLowerCase() === query)
+    );
 
-    // If not found by email, check if it matches a Patient Medical ID or Doctor License #
+    // If not found by email/username, check if it matches a Patient Medical ID or Doctor License #
     if (!user) {
       const patient = this.getPatients().find(p => p.medicalId.toLowerCase() === query);
       if (patient) {
@@ -209,7 +219,7 @@ class StorageService {
     }
 
     if (!user) {
-      return { success: false, message: 'Invalid credentials. User not found.' };
+      return { success: false, message: 'No account found with that username, email, or Medical ID.' };
     }
 
     if (role && user.role !== role) {
@@ -234,6 +244,298 @@ class StorageService {
     return { success: true, user };
   }
 
+  private upsertAccountLocally(payload: {
+    user: User;
+    patient?: PatientProfile;
+    doctor?: DoctorProfile;
+    hospital?: HospitalProfile;
+  }) {
+    const users = this.getUsers().filter(
+      u => u.id !== payload.user.id && u.email.toLowerCase() !== payload.user.email.toLowerCase()
+    );
+    this.setItem(STORAGE_KEYS.USERS, [payload.user, ...users]);
+
+    if (payload.patient) {
+      const patients = this.getPatients().filter(
+        p =>
+          p.id !== payload.patient!.id &&
+          p.medicalId.toUpperCase() !== payload.patient!.medicalId.toUpperCase()
+      );
+      this.setItem(STORAGE_KEYS.PATIENTS, [payload.patient, ...patients]);
+    }
+    if (payload.doctor) {
+      const doctors = this.getDoctors().filter(
+        d => d.id !== payload.doctor!.id && d.userId !== payload.doctor!.userId
+      );
+      this.setItem(STORAGE_KEYS.DOCTORS, [payload.doctor, ...doctors]);
+    }
+    if (payload.hospital) {
+      const custom = this.getItem<HospitalProfile[]>(STORAGE_KEYS.CUSTOM_HOSPITALS, []).filter(
+        h => h.id !== payload.hospital!.id
+      );
+      this.setItem(STORAGE_KEYS.CUSTOM_HOSPITALS, [payload.hospital, ...custom]);
+    }
+  }
+
+  public async registerAccountWithCloud(data: {
+    role: UserRole;
+    username: string;
+    email: string;
+    password: string;
+    fullName?: string;
+    phone?: string;
+    dateOfBirth?: string;
+    gender?: 'Male' | 'Female' | 'Other';
+    bloodGroup?: PatientProfile['bloodGroup'];
+    city?: string;
+    address?: string;
+    emergencyContactName?: string;
+    emergencyContactPhone?: string;
+    emergencyContactRelation?: string;
+    isOrganDonor?: boolean;
+    medicalLicenseNumber?: string;
+    specialization?: string;
+    primaryHospitalId?: string;
+    primaryHospitalName?: string;
+    qualification?: string;
+    yearsOfExperience?: number;
+    department?: string;
+    hospitalName?: string;
+    registrationNumber?: string;
+    state?: string;
+  }): Promise<{
+    user: User;
+    patient?: PatientProfile;
+    doctor?: DoctorProfile;
+    hospital?: HospitalProfile;
+    generatedId?: string;
+    savedToDatabase: boolean;
+  }> {
+    const hospital = data.primaryHospitalId
+      ? this.getHospitals().find(h => h.id === data.primaryHospitalId)
+      : undefined;
+
+    try {
+      const res = await fetch('/api/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'register',
+          ...data,
+          primaryHospitalName: hospital?.name || data.primaryHospitalName
+        })
+      });
+      const contentType = res.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        const json = await res.json();
+        if (!res.ok) {
+          if (res.status !== 503) {
+            throw new Error(json?.error || 'Registration failed.');
+          }
+        } else if (json?.ok && json?.user) {
+          this.upsertAccountLocally({
+            user: json.user,
+            patient: json.patient,
+            doctor: json.doctor,
+            hospital: json.hospital
+          });
+          if (json.patient?.id) {
+            void this.findPatientAcrossDevices(json.patient.medicalId);
+          }
+          return {
+            user: json.user,
+            patient: json.patient,
+            doctor: json.doctor,
+            hospital: json.hospital,
+            generatedId: json.generatedId,
+            savedToDatabase: true
+          };
+        }
+      }
+    } catch (err: any) {
+      if (err?.message && !String(err.message).includes('Failed to fetch')) {
+        throw err;
+      }
+    }
+
+    // Local fallback when running standalone Vite dev without Vercel /api/auth
+    const usernameClean = data.username.trim();
+    const emailClean = data.email.trim().toLowerCase();
+    const existing = this.getUsers().find(
+      u => u.email.toLowerCase() === emailClean || u.username?.toLowerCase() === usernameClean.toLowerCase()
+    );
+    if (existing) {
+      throw new Error('An account with this username or email already exists.');
+    }
+
+    const pwMap = this.getItem<Record<string, string>>(STORAGE_KEYS.LOCAL_PASSWORDS, {});
+
+    if (data.role === 'patient') {
+      const reg = this.registerPatient(
+        {
+          fullName: (data.fullName || usernameClean).trim(),
+          username: usernameClean,
+          email: emailClean,
+          phone: data.phone || 'Not listed',
+          dateOfBirth: data.dateOfBirth || '1995-01-01',
+          gender: data.gender || 'Other',
+          bloodGroup: data.bloodGroup || 'O+',
+          city: data.city || 'India',
+          emergencyContactName: data.emergencyContactName || usernameClean,
+          emergencyContactPhone: data.emergencyContactPhone || data.phone || 'Not listed',
+          emergencyContactRelation: data.emergencyContactRelation || 'Family',
+          isOrganDonor: data.isOrganDonor
+        },
+        false
+      );
+      pwMap[emailClean] = data.password;
+      this.setItem(STORAGE_KEYS.LOCAL_PASSWORDS, pwMap);
+      return {
+        user: reg.user,
+        patient: reg.patient,
+        generatedId: reg.patient.medicalId,
+        savedToDatabase: false
+      };
+    }
+
+    if (data.role === 'doctor') {
+      const reg = this.registerDoctor({
+        fullName: (data.fullName || usernameClean).trim(),
+        username: usernameClean,
+        email: emailClean,
+        phone: data.phone || 'Not listed',
+        medicalLicenseNumber:
+          data.medicalLicenseNumber ||
+          `MCI-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`,
+        specialization: data.specialization || 'General Medicine',
+        primaryHospitalId: data.primaryHospitalId || 'hosp-1',
+        qualification: data.qualification || 'MBBS, MD',
+        yearsOfExperience: data.yearsOfExperience ?? 5,
+        department: data.department || data.specialization || 'General Medicine'
+      });
+      pwMap[emailClean] = data.password;
+      this.setItem(STORAGE_KEYS.LOCAL_PASSWORDS, pwMap);
+      return {
+        user: reg.user,
+        doctor: reg.doctor,
+        generatedId: reg.doctor.medicalLicenseNumber,
+        savedToDatabase: false
+      };
+    }
+
+    const userId = `u-adm-${Date.now()}`;
+    const newUser: User = {
+      id: userId,
+      username: usernameClean,
+      email: emailClean,
+      fullName: (data.fullName || usernameClean).trim(),
+      phone: data.phone,
+      role: 'hospital_admin',
+      createdAt: new Date().toISOString()
+    };
+    const hospRes = this.addHospital({
+      name: data.hospitalName || `${usernameClean} Medical Center`,
+      registrationNumber: data.registrationNumber,
+      city: data.city || 'New Delhi',
+      state: data.state || 'Delhi',
+      address: data.address || 'Medical Corridor',
+      phone: data.phone,
+      contactEmail: emailClean
+    });
+    const adminHosp: HospitalProfile = { ...hospRes.hospital, adminId: userId };
+    this.upsertAccountLocally({ user: newUser, hospital: adminHosp });
+    pwMap[emailClean] = data.password;
+    this.setItem(STORAGE_KEYS.LOCAL_PASSWORDS, pwMap);
+    return {
+      user: newUser,
+      hospital: adminHosp,
+      generatedId: adminHosp.registrationNumber,
+      savedToDatabase: false
+    };
+  }
+
+  public async loginAccountWithCloud(
+    identifier: string,
+    password: string,
+    role?: UserRole
+  ): Promise<{ success: boolean; user?: User; message?: string }> {
+    const cleanId = identifier.trim();
+    if (!cleanId || !password) {
+      return { success: false, message: 'Username/Email and password are required.' };
+    }
+
+    try {
+      const res = await fetch('/api/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'login',
+          identifier: cleanId,
+          password,
+          role
+        })
+      });
+      const contentType = res.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        const json = await res.json();
+        if (res.ok && json?.ok && json?.user) {
+          this.upsertAccountLocally({
+            user: json.user,
+            patient: json.patient,
+            doctor: json.doctor,
+            hospital: json.hospital
+          });
+          if (json.patient?.medicalId) {
+            await this.findPatientAcrossDevices(json.patient.medicalId);
+          }
+          if (json.role === 'patient' || json.user.role === 'patient') {
+            void this.syncDoctorsFromCloud();
+          }
+          this.setCurrentUser(json.user);
+          return { success: true, user: json.user };
+        }
+        if (res.status !== 503 && res.status !== 404) {
+          return { success: false, message: json?.error || 'Invalid credentials.' };
+        }
+      }
+    } catch {
+      // Fallback to local verification when running Vite dev without /api/auth
+    }
+
+    const localRes = await this.loginAcrossDevices(cleanId, role);
+    if (!localRes.success || !localRes.user) {
+      return localRes;
+    }
+    const pwMap = this.getItem<Record<string, string>>(STORAGE_KEYS.LOCAL_PASSWORDS, {});
+    const savedPw = pwMap[localRes.user.email.toLowerCase()];
+    if (savedPw && savedPw !== password) {
+      this.setCurrentUser(null);
+      return { success: false, message: 'Incorrect password. Please try again.' };
+    }
+    return localRes;
+  }
+
+  public async syncDoctorsFromCloud(): Promise<void> {
+    try {
+      const res = await fetch('/api/auth?action=doctors');
+      if (!res.ok) return;
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) return;
+      const json = await res.json();
+      if (Array.isArray(json?.doctors) && json.doctors.length > 0) {
+        const current = this.getDoctors();
+        const map = new Map<string, DoctorProfile>();
+        for (const d of current) map.set(d.id, d);
+        for (const d of json.doctors as DoctorProfile[]) {
+          if (d?.id) map.set(d.id, d);
+        }
+        this.setItem(STORAGE_KEYS.DOCTORS, Array.from(map.values()));
+      }
+    } catch {
+      // Ignore offline sync errors
+    }
+  }
+
   public async loginAcrossDevices(
     emailOrId: string,
     role?: UserRole
@@ -254,6 +556,7 @@ class StorageService {
 
   public registerPatient(data: {
     fullName: string;
+    username?: string;
     email: string;
     phone: string;
     dateOfBirth: string;
@@ -276,6 +579,7 @@ class StorageService {
 
     const newUser: User = {
       id: userId,
+      username: data.username || data.fullName,
       email: data.email,
       fullName: data.fullName,
       phone: data.phone,
@@ -313,6 +617,7 @@ class StorageService {
 
   public registerDoctor(data: {
     fullName: string;
+    username?: string;
     email: string;
     phone: string;
     medicalLicenseNumber: string;
@@ -335,6 +640,7 @@ class StorageService {
 
     const newUser: User = {
       id: userId,
+      username: data.username || data.fullName,
       email: data.email,
       fullName: data.fullName,
       phone: data.phone,
@@ -345,7 +651,7 @@ class StorageService {
     const newDoctor: DoctorProfile = {
       id: docId,
       userId: userId,
-      fullName: data.fullName,
+      fullName: data.fullName.startsWith('Dr.') ? data.fullName : `Dr. ${data.fullName}`,
       email: data.email,
       phone: data.phone,
       medicalLicenseNumber: data.medicalLicenseNumber,
@@ -354,7 +660,7 @@ class StorageService {
       primaryHospitalName: hospital.name,
       qualification: data.qualification,
       yearsOfExperience: data.yearsOfExperience,
-      isVerified: false, // Must be approved by hospital admin!
+      isVerified: true,
       department: data.department,
       createdAt: new Date().toISOString()
     };

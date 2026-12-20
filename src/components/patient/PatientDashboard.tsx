@@ -154,10 +154,9 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({ user, onLogo
   const refreshData = () => {
     let p = storage.getPatientByUserId(user.id);
     if (!p) {
-      // Fallback if logged in directly
-      p = storage.getPatients()[0];
+      p = storage.getPatients().find(pat => pat.email.toLowerCase() === user.email.toLowerCase());
     }
-    setPatient(p);
+    setPatient(p || null);
 
     if (p) {
       setRecords(storage.getRecordsByPatientId(p.id));
@@ -190,7 +189,10 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({ user, onLogo
 
   useEffect(() => {
     refreshData();
-    const initialPatient = storage.getPatientByUserId(user.id) || storage.getPatients()[0];
+    void storage.syncDoctorsFromCloud();
+    const initialPatient =
+      storage.getPatientByUserId(user.id) ||
+      storage.getPatients().find(pat => pat.email.toLowerCase() === user.email.toLowerCase());
     if (initialPatient?.medicalId) {
       // Ensure newly registered profile is pushed and any doctor requests are pulled
       void storage.syncPatientToCloudAsync(initialPatient.id).then(() => syncFromCloud(initialPatient.medicalId));
@@ -200,7 +202,9 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({ user, onLogo
 
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState !== 'hidden') {
-        const currentPat = storage.getPatientByUserId(user.id) || storage.getPatients()[0];
+        const currentPat =
+          storage.getPatientByUserId(user.id) ||
+          storage.getPatients().find(pat => pat.email.toLowerCase() === user.email.toLowerCase());
         if (currentPat?.medicalId) {
           void syncFromCloud(currentPat.medicalId);
         }
@@ -210,7 +214,9 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({ user, onLogo
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
 
     const pollInterval = window.setInterval(() => {
-      const currentPat = storage.getPatientByUserId(user.id) || storage.getPatients()[0];
+      const currentPat =
+        storage.getPatientByUserId(user.id) ||
+        storage.getPatients().find(pat => pat.email.toLowerCase() === user.email.toLowerCase());
       if (currentPat?.medicalId) {
         void storage.findPatientAcrossDevices(currentPat.medicalId);
       }
@@ -361,8 +367,12 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({ user, onLogo
               {patient.fullName.charAt(0)}
             </div>
             <div className="min-w-0">
-              <h2 className="text-sm font-bold text-white truncate">{patient.fullName}</h2>
-              <p className="text-[11px] text-slate-400">Patient Account</p>
+              <h2 className="text-sm font-bold text-white truncate">
+                {user.username ? `@${user.username}` : patient.fullName}
+              </h2>
+              <p className="text-[11px] text-slate-400 truncate">
+                {user.username && user.username !== patient.fullName ? `${patient.fullName} • ` : ''}Patient Account
+              </p>
             </div>
           </div>
 
@@ -450,7 +460,7 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({ user, onLogo
                   <span>Unified Medical Identity Passport</span>
                 </div>
                 <h1 className="text-2xl font-bold text-white mb-1">
-                  Welcome back, {patient.fullName}
+                  Welcome, {user.username ? `@${user.username}` : patient.fullName}
                 </h1>
                 <p className="text-xs text-slate-400">
                   Your medical history is securely synchronized across {new Set(records.map(r => r.hospitalName)).size || 1} hospital network(s).

@@ -2,6 +2,7 @@ export type UserRole = 'patient' | 'doctor' | 'hospital_admin';
 
 export interface User {
   id: string;
+  username?: string;
   email: string;
   fullName: string;
   phone?: string;

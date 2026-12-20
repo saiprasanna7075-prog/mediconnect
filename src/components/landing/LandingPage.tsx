@@ -29,34 +29,34 @@ interface LandingPageProps {
 }
 
 export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth, onExploreDemo }) => {
-  const [demoSearchInput, setDemoSearchInput] = useState('MC-2026-88412');
+  const [demoSearchInput, setDemoSearchInput] = useState('');
   const [demoSearchResult, setDemoSearchResult] = useState<any | null>(null);
   const [demoSearching, setDemoSearching] = useState(false);
   const [activeFaq, setActiveFaq] = useState<number | null>(null);
 
-  const handleSimulatedSearch = (e: React.FormEvent) => {
+  const handleSimulatedSearch = async (e: React.FormEvent) => {
     e.preventDefault();
+    const id = demoSearchInput.trim().toUpperCase();
+    if (!id) return;
     setDemoSearching(true);
-    setTimeout(() => {
-      setDemoSearching(false);
-      if (demoSearchInput.trim().toUpperCase() === 'MC-2026-88412') {
+    try {
+      const { patient } = await storage.findPatientAcrossDevices(id);
+      if (patient) {
         setDemoSearchResult({
           found: true,
-          name: 'Arjun Patel',
-          dob: '1985-06-14',
-          blood: 'B+',
-          allergies: ['Penicillin (High Severity)', 'Sulfa Antibiotics'],
-          conditions: ['Type 2 Diabetes Mellitus', 'Essential Hypertension'],
-          hospitals: ['Metro Heart Hospital', 'Apex Super-Specialty Institute'],
-          authorized: true
+          medicalId: patient.medicalId,
+          name: patient.fullName,
+          blood: patient.bloodGroup
         });
       } else {
         setDemoSearchResult({
           found: false,
-          msg: 'Patient Medical ID not found. Try demo ID: MC-2026-88412'
+          msg: `No patient found for Medical ID "${id}". Create a Patient account to generate your live MC-YYYY-XXXXX ID.`
         });
       }
-    }, 500);
+    } finally {
+      setDemoSearching(false);
+    }
   };
 
   const faqs = [
@@ -139,11 +139,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth, onExploreD
               className="w-full sm:w-auto px-6 py-4 rounded-2xl bg-indigo-950/40 hover:bg-indigo-900/50 border border-indigo-500/30 text-indigo-300 font-semibold text-sm flex items-center justify-center gap-2 transition-all"
             >
               <Sparkles className="w-4 h-4 text-indigo-400" />
-              <span>Explore Interactive Demo</span>
+              <span>Sign In with Existing Account</span>
             </button>
           </div>
 
-          {/* INTERACTIVE LIVE SEARCH SIMULATOR */}
+          {/* LIVE MEDICAL ID LOOKUP */}
           <div className="max-w-2xl mx-auto p-1 rounded-3xl bg-gradient-to-b from-cyan-500/30 via-slate-800 to-slate-900/80 shadow-2xl">
             <div className="rounded-[22px] bg-slate-950/90 p-5 sm:p-7 backdrop-blur-xl text-left border border-slate-800">
               <div className="flex items-center justify-between mb-4">
@@ -154,22 +154,22 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth, onExploreD
                     <div className="w-3 h-3 rounded-full bg-emerald-500/80"></div>
                   </div>
                   <span className="text-xs font-mono text-slate-400 ml-2">
-                    Doctor Live Search Simulation
+                    Live Cloud Medical ID Lookup
                   </span>
                 </div>
                 <span className="text-[11px] px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 font-mono">
-                  Cross-Hospital Query
+                  Neon Database Sync
                 </span>
               </div>
 
-              <form onSubmit={handleSimulatedSearch} className="flex gap-2 mb-4">
+              <form onSubmit={e => void handleSimulatedSearch(e)} className="flex gap-2 mb-4">
                 <div className="relative flex-1">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
                   <input
                     type="text"
                     value={demoSearchInput}
                     onChange={e => setDemoSearchInput(e.target.value)}
-                    placeholder="Enter Patient Medical ID (e.g. MC-2026-88412)"
+                    placeholder="Enter a registered Patient Medical ID (e.g. MC-2026-XXXXX)"
                     className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 focus:border-cyan-500 text-white font-mono text-xs placeholder-slate-500"
                   />
                 </div>
@@ -178,53 +178,32 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth, onExploreD
                   disabled={demoSearching}
                   className="px-5 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 font-semibold text-white text-xs transition-colors shrink-0 flex items-center gap-1.5"
                 >
-                  {demoSearching ? 'Verifying...' : 'Search Patient'}
+                  {demoSearching ? 'Checking...' : 'Check ID'}
                 </button>
               </form>
 
-              {/* Simulated Output Result */}
               {demoSearchResult && (
                 demoSearchResult.found ? (
-                  <div className="p-4 rounded-2xl bg-slate-900/90 border border-cyan-500/30 animate-in fade-in duration-200">
-                    <div className="flex items-center justify-between border-b border-slate-800 pb-2 mb-2">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-bold text-white">{demoSearchResult.name}</span>
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-semibold flex items-center gap-1">
-                            <CheckCircle2 className="w-3 h-3" />
-                            Consent Authorized
-                          </span>
-                        </div>
-                        <span className="text-xs text-slate-400 font-mono">
-                          ID: {demoSearchInput} • Blood: {demoSearchResult.blood}
+                  <div className="p-4 rounded-2xl bg-slate-900/90 border border-cyan-500/30 animate-in fade-in duration-200 flex items-center justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-bold text-white">Patient ID Verified</span>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-semibold flex items-center gap-1">
+                          <Lock className="w-3 h-3" />
+                          Consent Protected
                         </span>
                       </div>
-                      <div className="text-right">
-                        <span className="text-[10px] text-slate-400">Connected Facilities:</span>
-                        <div className="text-[11px] font-semibold text-cyan-300">
-                          2 Multi-Specialty Hospitals
-                        </div>
-                      </div>
+                      <span className="text-xs text-slate-400 font-mono">
+                        ID: {demoSearchResult.medicalId} • Registered on MediConnect Network
+                      </span>
                     </div>
-
-                    <div className="grid grid-cols-2 gap-2 text-xs">
-                      <div className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/20">
-                        <span className="text-[10px] font-bold text-rose-400 uppercase tracking-wider block">
-                          Critical Allergies Flagged
-                        </span>
-                        <div className="text-slate-200 text-[11px] mt-0.5">
-                          {demoSearchResult.allergies.join(', ')}
-                        </div>
-                      </div>
-                      <div className="p-2 rounded-lg bg-slate-800/80 border border-slate-700">
-                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                          Documented Conditions
-                        </span>
-                        <div className="text-slate-200 text-[11px] mt-0.5">
-                          {demoSearchResult.conditions.join(', ')}
-                        </div>
-                      </div>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onOpenAuth('doctor', 'login')}
+                      className="px-3 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold shrink-0"
+                    >
+                      Doctor Login →
+                    </button>
                   </div>
                 ) : (
                   <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs">
@@ -234,7 +213,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth, onExploreD
               )}
 
               <p className="text-[11px] text-slate-500 mt-3 text-center">
-                Try searching <code className="text-cyan-400 font-mono">MC-2026-88412</code> (Arjun Patel) or <code className="text-cyan-400 font-mono">MC-2026-31904</code> (Priya Sharma).
+                Fresh deployment: create a real Patient or Doctor account to get started.
               </p>
             </div>
           </div>

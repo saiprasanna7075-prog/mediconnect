@@ -6,7 +6,6 @@ import { consumeGoogleRedirectCallback } from './services/googleAuthService';
 import { decodePortablePatientToken } from './services/qrService';
 import { Navbar } from './components/common/Navbar';
 import { Footer } from './components/common/Footer';
-import { DemoAccountSwitcher } from './components/common/DemoAccountSwitcher';
 import { LandingPage } from './components/landing/LandingPage';
 import { AuthModal } from './components/auth/AuthModal';
 import { NewIdRevealView } from './components/auth/NewIdRevealView';
@@ -244,10 +243,7 @@ export function App() {
         {!currentUser && (
           <LandingPage
             onOpenAuth={handleOpenAuth}
-            onExploreDemo={() => {
-              const res = storage.login('arjun.patel@example.com', 'patient');
-              if (res.user) setCurrentUser(res.user);
-            }}
+            onExploreDemo={() => handleOpenAuth('patient', 'login')}
           />
         )}
 
@@ -285,17 +281,7 @@ export function App() {
       {/* Universal Footer */}
       {!currentUser && <Footer />}
 
-      {/* 1-Click Fast Demo Account Switcher (Bottom Right) */}
-      <DemoAccountSwitcher
-        currentUser={currentUser}
-        onSelectUser={(u) => {
-          storage.setCurrentUser(u);
-          setCurrentUser(u);
-        }}
-        onOpenAuth={handleOpenAuth}
-      />
-
-      {/* Auth Modal with Dark Themes & Real Google OAuth */}
+      {/* Auth Modal with Database Persistence & Real Google OAuth */}
       <AuthModal
         isOpen={authModalOpen}
         initialRole={authRole}

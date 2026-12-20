@@ -123,11 +123,11 @@ export const Navbar: React.FC<NavbarProps> = ({
 
                 {/* User Info */}
                 <div className="text-right">
-                  <div className="text-xs font-semibold text-white truncate max-w-[150px]">
-                    {currentUser.fullName}
+                  <div className="text-xs font-semibold text-white truncate max-w-[180px]">
+                    {currentUser.username ? `@${currentUser.username}` : currentUser.fullName}
                   </div>
-                  <div className="text-[11px] text-slate-400 truncate max-w-[150px]">
-                    {currentUser.email}
+                  <div className="text-[11px] text-slate-400 truncate max-w-[180px]">
+                    {currentUser.fullName !== currentUser.username ? `${currentUser.fullName} • ` : ''}{currentUser.email}
                   </div>
                 </div>
 
@@ -185,7 +185,9 @@ export const Navbar: React.FC<NavbarProps> = ({
         <div className="sm:hidden border-t border-slate-800 bg-slate-950 p-4 space-y-3">
           {currentUser ? (
             <div className="p-3 rounded-xl bg-slate-900 border border-slate-800">
-              <p className="text-xs font-bold text-white">{currentUser.fullName}</p>
+              <p className="text-xs font-bold text-white">
+                {currentUser.username ? `@${currentUser.username}` : currentUser.fullName}
+              </p>
               <p className="text-[11px] text-slate-400">{currentUser.email}</p>
               <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-cyan-500/20 text-cyan-300 text-[10px] font-semibold">
                 {currentUser.role.replace('_', ' ').toUpperCase()}

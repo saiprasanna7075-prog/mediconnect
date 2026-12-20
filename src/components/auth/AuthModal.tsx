@@ -71,34 +71,48 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   // Login form state
   const [loginIdentifier, setLoginIdentifier] = useState('');
-  const [password, setPassword] = useState('password123');
+  const [password, setPassword] = useState('');
 
   // Patient Registration state
   const [patientForm, setPatientForm] = useState({
+    username: '',
     fullName: '',
     email: '',
+    password: '',
     phone: '',
     dateOfBirth: '1995-05-15',
     gender: 'Male' as 'Male' | 'Female' | 'Other',
-    bloodGroup: 'B+' as 'A+' | 'A-' | 'B+' | 'B-' | 'AB+' | 'AB-' | 'O+' | 'O-',
+    bloodGroup: 'O+' as 'A+' | 'A-' | 'B+' | 'B-' | 'AB+' | 'AB-' | 'O+' | 'O-',
     city: 'New Delhi',
     emergencyContactName: '',
     emergencyContactPhone: '',
-    emergencyContactRelation: 'Spouse',
+    emergencyContactRelation: 'Family',
     isOrganDonor: true,
   });
 
   // Doctor Registration state
   const [doctorForm, setDoctorForm] = useState({
+    username: '',
     fullName: '',
     email: '',
+    password: '',
     phone: '',
     medicalLicenseNumber: '',
     specialization: 'General Medicine',
     primaryHospitalId: 'hosp-1',
     qualification: 'MBBS, MD',
     yearsOfExperience: 5,
-    department: 'Cardiology'
+    department: 'General Medicine'
+  });
+
+  // Hospital Admin Registration state
+  const [adminForm, setAdminForm] = useState({
+    username: '',
+    email: '',
+    password: '',
+    hospitalName: '',
+    city: 'New Delhi',
+    state: 'Delhi'
   });
 
   // Sync modal props when opened
@@ -164,7 +178,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setLoading(true);
 
     try {
-      const res = await storage.loginAcrossDevices(loginIdentifier, role);
+      const res = await storage.loginAccountWithCloud(loginIdentifier, password, role);
       if (res.success && res.user) {
         confetti({ particleCount: 50, spread: 70, origin: { y: 0.7 } });
         onSuccess(res.user);
@@ -177,58 +191,134 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-  const handleRegisterPatient = (e: React.FormEvent) => {
+  const handleRegisterPatient = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setLoading(true);
 
     try {
-      if (!patientForm.fullName || !patientForm.email || !patientForm.phone) {
-        throw new Error('Please fill all required personal profile fields.');
+      const username = patientForm.username.trim();
+      const fullName = (patientForm.fullName || username).trim();
+      if (!username || !patientForm.email.trim() || !patientForm.password) {
+        throw new Error('Username, email address, and password are required.');
+      }
+      if (patientForm.password.length < 6) {
+        throw new Error('Password must be at least 6 characters.');
       }
 
-      const res = storage.registerPatient(patientForm, false);
-      setLoading(false);
+      const res = await storage.registerAccountWithCloud({
+        role: 'patient',
+        username,
+        fullName,
+        email: patientForm.email.trim().toLowerCase(),
+        password: patientForm.password,
+        phone: patientForm.phone.trim() || 'Not listed',
+        dateOfBirth: patientForm.dateOfBirth,
+        gender: patientForm.gender,
+        bloodGroup: patientForm.bloodGroup,
+        city: patientForm.city,
+        emergencyContactName: patientForm.emergencyContactName.trim() || fullName,
+        emergencyContactPhone: patientForm.emergencyContactPhone.trim() || patientForm.phone.trim() || 'Not listed',
+        emergencyContactRelation: patientForm.emergencyContactRelation,
+        isOrganDonor: patientForm.isOrganDonor
+      });
 
       setPendingReveal({
         user: res.user,
         role: 'patient',
-        generatedId: res.patient.medicalId,
+        generatedId: res.generatedId || res.patient?.medicalId || '',
         patient: res.patient,
-        subtitle: 'Your unified Patient Medical ID and QR Card have been minted. Present this ID at any hospital to authorize record sharing.',
+        subtitle: res.savedToDatabase
+          ? 'Saved to MediConnect cloud database! Your unified Patient Medical ID and QR Card are active across every device.'
+          : 'Your unified Patient Medical ID and QR Card have been generated.',
         isGoogleAccount: false
       });
       setAuthStep('id_reveal');
     } catch (err: any) {
-      setLoading(false);
       setError(err.message || 'Registration failed');
+    } finally {
+      setLoading(false);
     }
   };
 
-  const handleRegisterDoctor = (e: React.FormEvent) => {
+  const handleRegisterDoctor = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setLoading(true);
 
     try {
-      if (!doctorForm.fullName || !doctorForm.email || !doctorForm.medicalLicenseNumber) {
-        throw new Error('Please fill in doctor name, email and license number.');
+      const username = doctorForm.username.trim();
+      const fullName = (doctorForm.fullName || username).trim();
+      if (!username || !doctorForm.email.trim() || !doctorForm.password || !doctorForm.medicalLicenseNumber.trim()) {
+        throw new Error('Please fill in username, email, password, and medical license number.');
+      }
+      if (doctorForm.password.length < 6) {
+        throw new Error('Password must be at least 6 characters.');
       }
 
-      storage.registerDoctor(doctorForm);
-      setLoading(false);
+      const res = await storage.registerAccountWithCloud({
+        role: 'doctor',
+        username,
+        fullName,
+        email: doctorForm.email.trim().toLowerCase(),
+        password: doctorForm.password,
+        phone: doctorForm.phone.trim() || 'Not listed',
+        medicalLicenseNumber: doctorForm.medicalLicenseNumber.trim(),
+        specialization: doctorForm.specialization.trim(),
+        primaryHospitalId: doctorForm.primaryHospitalId,
+        qualification: doctorForm.qualification,
+        yearsOfExperience: doctorForm.yearsOfExperience,
+        department: doctorForm.department
+      });
 
-      setSuccessMsg(
-        'Doctor registration submitted! Your account is pending verification by your hospital administrator.'
-      );
-
-      setTimeout(() => {
-        setMode('login');
-        setLoginIdentifier(doctorForm.email);
-      }, 2000);
+      setPendingReveal({
+        user: res.user,
+        role: 'doctor',
+        generatedId: res.generatedId || res.doctor?.medicalLicenseNumber || '',
+        subtitle: 'Doctor account saved to database! You can sign in from any laptop or phone and look up patient Medical IDs.',
+        isGoogleAccount: false
+      });
+      setAuthStep('id_reveal');
     } catch (err: any) {
-      setLoading(false);
       setError(err.message || 'Registration failed');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRegisterAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setLoading(true);
+
+    try {
+      const username = adminForm.username.trim();
+      if (!username || !adminForm.email.trim() || !adminForm.password || !adminForm.hospitalName.trim()) {
+        throw new Error('Username, email, password, and hospital name are required.');
+      }
+      if (adminForm.password.length < 6) {
+        throw new Error('Password must be at least 6 characters.');
+      }
+
+      const res = await storage.registerAccountWithCloud({
+        role: 'hospital_admin',
+        username,
+        fullName: username,
+        email: adminForm.email.trim().toLowerCase(),
+        password: adminForm.password,
+        hospitalName: adminForm.hospitalName.trim(),
+        city: adminForm.city.trim(),
+        state: adminForm.state.trim()
+      });
+
+      storage.setCurrentUser(res.user);
+      confetti({ particleCount: 50, spread: 70, origin: { y: 0.7 } });
+      onSuccess(res.user);
+      onClose();
+    } catch (err: any) {
+      setError(err.message || 'Admin registration failed');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -423,21 +513,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const savedGmailUsers = storage
     .getUsers()
     .filter(u => u.email.toLowerCase().includes('@gmail.com') && u.role === role);
-
-  // 1-Click Fast Fill for Testing
-  const handleQuickDemoFill = (targetRole: UserRole) => {
-    setRole(targetRole);
-    setMode('login');
-    setError(null);
-    if (targetRole === 'patient') {
-      setLoginIdentifier('arjun.patel@example.com');
-    } else if (targetRole === 'doctor') {
-      setLoginIdentifier('dr.verma@metroheart.org');
-    } else {
-      setLoginIdentifier('admin@metroheart.org');
-    }
-    setPassword('password123');
-  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md overflow-y-auto animate-in fade-in duration-200">
@@ -1016,10 +1091,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <div>
                   <label className="block text-xs font-medium text-slate-300 mb-1.5">
                     {role === 'patient'
-                      ? 'Email or Patient Medical ID (e.g. MC-2026-88412)'
+                      ? 'Username, Email, or Medical ID'
                       : role === 'doctor'
-                      ? 'Official Email or Medical License No.'
-                      : 'Official Hospital Admin Email'}
+                      ? 'Username, Email, or Medical License No.'
+                      : 'Admin Username or Email'}
                   </label>
                   <div className="relative">
                     <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
@@ -1030,10 +1105,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       onChange={e => setLoginIdentifier(e.target.value)}
                       placeholder={
                         role === 'patient'
-                          ? 'arjun.patel@example.com or MC-2026-88412'
+                          ? 'Enter username, email, or MC-2026-XXXXX'
                           : role === 'doctor'
-                          ? 'dr.verma@metroheart.org or MCI-CARDIO-49210'
-                          : 'admin@metroheart.org'
+                          ? 'Enter username, email, or license number'
+                          : 'Enter admin username or email'
                       }
                       className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700/80 focus:border-cyan-500 text-white placeholder-slate-500 text-xs transition-colors"
                     />
@@ -1043,9 +1118,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="text-xs font-medium text-slate-300">Password</label>
-                    <span className="text-[11px] text-slate-400 hover:text-white cursor-pointer">
-                      Forgot password?
-                    </span>
                   </div>
                   <div className="relative">
                     <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
@@ -1054,7 +1126,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       required
                       value={password}
                       onChange={e => setPassword(e.target.value)}
-                      placeholder="••••••••"
+                      placeholder="Enter your password"
                       className="w-full pl-10 pr-10 py-2.5 rounded-xl bg-slate-900 border border-slate-700/80 focus:border-cyan-500 text-white placeholder-slate-500 text-xs transition-colors"
                     />
                     <button
@@ -1074,54 +1146,36 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 >
                   {loading ? 'Authenticating...' : `Sign In to ${theme.title}`}
                 </button>
-
-                {/* Quick Demo Fill Buttons */}
-                <div className="pt-2">
-                  <div className="text-[10px] text-slate-400 text-center mb-1.5 uppercase tracking-wider">
-                    Quick Demo Accounts (1-Click Fill)
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleQuickDemoFill('patient')}
-                      className="py-1.5 px-2 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-[10px] font-medium truncate"
-                    >
-                      Patient Demo
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleQuickDemoFill('doctor')}
-                      className="py-1.5 px-2 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 text-[10px] font-medium truncate"
-                    >
-                      Doctor Demo
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleQuickDemoFill('hospital_admin')}
-                      className="py-1.5 px-2 rounded-lg bg-purple-500/10 hover:bg-purple-500/20 text-purple-300 border border-purple-500/30 text-[10px] font-medium truncate"
-                    >
-                      Admin Demo
-                    </button>
-                  </div>
-                </div>
               </form>
             ) : (
               /* REGISTRATION FORMS */
               role === 'patient' ? (
                 <form onSubmit={handleRegisterPatient} className="space-y-3.5 max-h-[60vh] overflow-y-auto pr-1">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1">Full Legal Name *</label>
-                    <input
-                      type="text"
-                      required
-                      value={patientForm.fullName}
-                      onChange={e => setPatientForm({ ...patientForm, fullName: e.target.value })}
-                      placeholder="e.g. Ramesh Chandra"
-                      className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">Username *</label>
+                      <input
+                        type="text"
+                        required
+                        value={patientForm.username}
+                        onChange={e => setPatientForm({ ...patientForm, username: e.target.value })}
+                        placeholder="e.g. sai_prasanna"
+                        className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">Full Legal Name</label>
+                      <input
+                        type="text"
+                        value={patientForm.fullName}
+                        onChange={e => setPatientForm({ ...patientForm, fullName: e.target.value })}
+                        placeholder="Defaults to username if blank"
+                        className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
+                      />
+                    </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-medium text-slate-300 mb-1">Email Address *</label>
                       <input
@@ -1129,29 +1183,40 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         required
                         value={patientForm.email}
                         onChange={e => setPatientForm({ ...patientForm, email: e.target.value })}
-                        placeholder="ramesh@example.com"
+                        placeholder="you@example.com"
                         className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-slate-300 mb-1">Phone Number *</label>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">Password * (min 6 chars)</label>
                       <input
-                        type="tel"
+                        type="password"
                         required
-                        value={patientForm.phone}
-                        onChange={e => setPatientForm({ ...patientForm, phone: e.target.value })}
-                        placeholder="+91 98765 00000"
+                        minLength={6}
+                        value={patientForm.password}
+                        onChange={e => setPatientForm({ ...patientForm, password: e.target.value })}
+                        placeholder="Create a password"
                         className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
                       />
                     </div>
                   </div>
 
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">Phone Number</label>
+                    <input
+                      type="tel"
+                      value={patientForm.phone}
+                      onChange={e => setPatientForm({ ...patientForm, phone: e.target.value })}
+                      placeholder="+91 98765 00000"
+                      className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
+                    />
+                  </div>
+
                   <div className="grid grid-cols-3 gap-3">
                     <div>
-                      <label className="block text-xs font-medium text-slate-300 mb-1">Date of Birth *</label>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">Date of Birth</label>
                       <input
                         type="date"
-                        required
                         value={patientForm.dateOfBirth}
                         onChange={e => setPatientForm({ ...patientForm, dateOfBirth: e.target.value })}
                         className="w-full px-2.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
@@ -1190,12 +1255,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
                   <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 space-y-2.5">
                     <div className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">
-                      Emergency Medical Contact
+                      Emergency Medical Contact (Optional)
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <input
                         type="text"
-                        required
                         placeholder="Contact Name"
                         value={patientForm.emergencyContactName}
                         onChange={e => setPatientForm({ ...patientForm, emergencyContactName: e.target.value })}
@@ -1203,7 +1267,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       />
                       <input
                         type="tel"
-                        required
                         placeholder="Contact Phone"
                         value={patientForm.emergencyContactPhone}
                         onChange={e => setPatientForm({ ...patientForm, emergencyContactPhone: e.target.value })}
@@ -1214,7 +1277,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
                   <div className="p-2.5 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 text-[11px] flex items-center gap-2">
                     <Sparkles className="w-4 h-4 shrink-0 text-indigo-400" />
-                    <span>A unique Patient Medical ID (e.g. <b>MC-2026-XXXXX</b>) will be automatically generated and presented upon creation.</span>
+                    <span>Your account is saved to the cloud database with a unique Patient Medical ID (<b>MC-YYYY-XXXXX</b>).</span>
                   </div>
 
                   <button
@@ -1222,21 +1285,59 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     disabled={loading}
                     className={`w-full py-3 rounded-xl font-semibold text-xs ${theme.btnPrimary} transition-all`}
                   >
-                    {loading ? 'Generating ID & Registering...' : 'Register Patient & Generate ID'}
+                    {loading ? 'Saving Account & Generating ID...' : 'Create Account & Generate ID'}
                   </button>
                 </form>
               ) : role === 'doctor' ? (
                 <form onSubmit={handleRegisterDoctor} className="space-y-3.5 max-h-[60vh] overflow-y-auto pr-1">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1">Doctor Full Name *</label>
-                    <input
-                      type="text"
-                      required
-                      value={doctorForm.fullName}
-                      onChange={e => setDoctorForm({ ...doctorForm, fullName: e.target.value })}
-                      placeholder="Dr. Anand Deshmukh"
-                      className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">Username *</label>
+                      <input
+                        type="text"
+                        required
+                        value={doctorForm.username}
+                        onChange={e => setDoctorForm({ ...doctorForm, username: e.target.value })}
+                        placeholder="e.g. dr_anand"
+                        className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">Doctor Full Name</label>
+                      <input
+                        type="text"
+                        value={doctorForm.fullName}
+                        onChange={e => setDoctorForm({ ...doctorForm, fullName: e.target.value })}
+                        placeholder="Dr. Anand Deshmukh"
+                        className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">Email Address *</label>
+                      <input
+                        type="email"
+                        required
+                        value={doctorForm.email}
+                        onChange={e => setDoctorForm({ ...doctorForm, email: e.target.value })}
+                        placeholder="doctor@hospital.org"
+                        className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">Password * (min 6 chars)</label>
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        value={doctorForm.password}
+                        onChange={e => setDoctorForm({ ...doctorForm, password: e.target.value })}
+                        placeholder="Create a password"
+                        className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
+                      />
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
@@ -1264,29 +1365,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-medium text-slate-300 mb-1">Email Address *</label>
-                      <input
-                        type="email"
-                        required
-                        value={doctorForm.email}
-                        onChange={e => setDoctorForm({ ...doctorForm, email: e.target.value })}
-                        placeholder="doctor@hospital.org"
-                        className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-300 mb-1">Phone *</label>
-                      <input
-                        type="tel"
-                        required
-                        value={doctorForm.phone}
-                        onChange={e => setDoctorForm({ ...doctorForm, phone: e.target.value })}
-                        placeholder="+91 98111 00000"
-                        className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
-                      />
-                    </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">Phone</label>
+                    <input
+                      type="tel"
+                      value={doctorForm.phone}
+                      onChange={e => setDoctorForm({ ...doctorForm, phone: e.target.value })}
+                      placeholder="+91 98111 00000"
+                      className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
+                    />
                   </div>
 
                   <div>
@@ -1299,34 +1386,71 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     />
                   </div>
 
-                  <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[11px] flex items-center gap-2">
-                    <ShieldCheck className="w-4 h-4 shrink-0 text-amber-400" />
-                    <span>Doctor accounts must be verified by the hospital administrator before patient record access is unlocked.</span>
-                  </div>
-
                   <button
                     type="submit"
                     disabled={loading}
                     className={`w-full py-3 rounded-xl font-semibold text-xs ${theme.btnPrimary} transition-all`}
                   >
-                    {loading ? 'Submitting Registration...' : 'Submit Doctor Registration'}
+                    {loading ? 'Saving Doctor Account...' : 'Create Doctor Account'}
                   </button>
                 </form>
               ) : (
-                <div className="text-center py-6 space-y-3">
-                  <Building2 className="w-12 h-12 text-purple-400 mx-auto" />
-                  <h3 className="text-sm font-bold text-white">Hospital Network Onboarding</h3>
-                  <p className="text-xs text-slate-400 max-w-xs mx-auto">
-                    Hospital administrator credentials are provisioned through verified institutional accreditation. Please sign in with your hospital admin email or contact network operations.
-                  </p>
+                <form onSubmit={handleRegisterAdmin} className="space-y-3.5">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">Admin Username *</label>
+                    <input
+                      type="text"
+                      required
+                      value={adminForm.username}
+                      onChange={e => setAdminForm({ ...adminForm, username: e.target.value })}
+                      placeholder="e.g. metro_admin"
+                      className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">Email Address *</label>
+                      <input
+                        type="email"
+                        required
+                        value={adminForm.email}
+                        onChange={e => setAdminForm({ ...adminForm, email: e.target.value })}
+                        placeholder="admin@hospital.org"
+                        className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">Password * (min 6 chars)</label>
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        value={adminForm.password}
+                        onChange={e => setAdminForm({ ...adminForm, password: e.target.value })}
+                        placeholder="Create a password"
+                        className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">Hospital Name *</label>
+                    <input
+                      type="text"
+                      required
+                      value={adminForm.hospitalName}
+                      onChange={e => setAdminForm({ ...adminForm, hospitalName: e.target.value })}
+                      placeholder="e.g. Sunrise Multi-Specialty Hospital"
+                      className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
+                    />
+                  </div>
                   <button
-                    type="button"
-                    onClick={() => setMode('login')}
-                    className="px-4 py-2 rounded-xl bg-purple-600 text-white text-xs font-semibold"
+                    type="submit"
+                    disabled={loading}
+                    className={`w-full py-3 rounded-xl font-semibold text-xs ${theme.btnPrimary} transition-all`}
                   >
-                    Return to Admin Login
+                    {loading ? 'Creating Hospital Admin...' : 'Create Hospital Admin Account'}
                   </button>
-                </div>
+                </form>
               )
             )}
 
